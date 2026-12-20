@@ -1,0 +1,26 @@
+# Keil MDK-ARM build outputs & user UI state
+MDK-ARM/chassis_task/
+MDK-ARM/DebugConfig/
+MDK-ARM/RTE/
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.uvgui.*
+MDK-ARM/EventRecorderStub.scvd
+MDK-ARM/build_log.txt
+
+# Keil compiler / linker intermediates
+*.o
+*.d
+*.crf
+*.lst
+*.map
+*.htm
+*.lnp
+*.dep
+*.axf
+*.hex
+*.bin
+*.iex
+*.Bak
+*.bak
+*.tmp
+JLinkLog.txt
