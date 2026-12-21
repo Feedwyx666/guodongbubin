@@ -18,40 +18,49 @@
 #define SHOOT_MOTOR_PID_KD 1.5f
 #define SHOOT_MOTOR_MAX_IOUT 5000.0f
 
+/* åº•ç›˜è·Ÿéšæ¨¡å¼ï¼ˆå·¦æ‹¨æ†åœ¨ä¸‹ CHASSIS_RECENTERï¼‰è§’åº¦å·® PID å‚æ•° */
+#define CHASSIS_FOLLOW_PID_KP       450.0f  // wz / radï¼ˆçº¦ 75 wz â‰ˆ 1 rad/sï¼‰
+#define CHASSIS_FOLLOW_PID_KI       0.8f
+#define CHASSIS_FOLLOW_PID_KD       12.0f
+#define CHASSIS_FOLLOW_MAX_OUT      600.0f  // æœ€å¤§è·Ÿéšè§’é€Ÿåº¦æŒ‡ä»¤ï¼ˆå°é™€èºä¸º 500ï¼‰
+#define CHASSIS_FOLLOW_MAX_IOUT     0.0f
+#define CHASSIS_FOLLOW_DEADZONE     0.02f   // å¯¹é½æ­»åŒº (radï¼Œçº¦ Â±1.1Â°)
+#define CHASSIS_FOLLOW_DIR          (1.0f)  // è·Ÿéšæ–¹å‘ï¼ˆè‹¥åå‘è·‘é£æ”¹ä¸º -1.0fï¼‰
+
 #define CH5_NOTHOLD 0
 #define CH5_HOLDING 1
 #define CH5_SIGNALTOSHOOT 2
 
 typedef enum
 {
-	CHASSIS_NO_MOVE = 0,		// ¶Ïµç£¬ÓÒ²¦¸ËÏòÏÂ
-	CHASSIS_HEADLESS,			// ÎŞÍ·Ä£Ê½£¬×ó²¦¸ËÏòÉÏ
-	CHASSIS_NORMAL,				// ÆÕÍ¨Ä£Ê½£¬×ó²¦¸Ë¾ÓÖĞ
-	CHASSIS_RECENTER,			// »ØÕıÄ£Ê½£¬×ó²¦¸ËÏòÏÂ
+	CHASSIS_NO_MOVE = 0,		// æ–­ç”µï¼Œå³æ‹¨æ†å‘ä¸‹
+	CHASSIS_HEADLESS,			// æ— å¤´æ¨¡å¼ï¼Œå·¦æ‹¨æ†å‘ä¸Š
+	CHASSIS_NORMAL,				// æ™®é€šæ¨¡å¼ï¼Œå·¦æ‹¨æ†å±…ä¸­
+	CHASSIS_RECENTER,			// åº•ç›˜è·Ÿéšæ¨¡å¼ï¼Œå·¦æ‹¨æ†å‘ä¸‹ï¼ˆè½¦å¤´å¯¹é½äº‘å°ï¼‰
 } chassis_mode_e;
 
 typedef enum
 {
-	SPIN_OFF = 0,				// ²»Ğı×ª£¬ÓÒ²¦¸Ë¾ÓÖĞ
-	SPIN_ON,					// Ğ¡ÍÓÂİ£¬ÓÒ²¦¸ËÏòÉÏ
+	SPIN_OFF = 0,				// ä¸æ—‹è½¬ï¼Œå³æ‹¨æ†å±…ä¸­
+	SPIN_ON,					// å°é™€èºï¼Œå³æ‹¨æ†å‘ä¸Š
 } chassis_spin_e;
 
-// µ×ÅÌÆ½ÒÆËÙ¶È£¨³µÌå×ø±êÏµ£©
+// åº•ç›˜å¹³ç§»é€Ÿåº¦ï¼ˆè½¦ä½“åæ ‡ç³»ï¼‰
 typedef struct
 {
-	fp32 vx;					// Ç°½ø·½Ïò
-	fp32 vy;					// ºáÒÆ·½Ïò
-	fp32 wz;					// ×Ô×ª·½Ïò
+	fp32 vx;					// å‰è¿›æ–¹å‘
+	fp32 vy;					// æ¨ªç§»æ–¹å‘
+	fp32 wz;					// è‡ªè½¬æ–¹å‘
 } chassis_twist_t;
 
-// µ¥¸öµ×ÅÌµç»ú
+// å•ä¸ªåº•ç›˜ç”µæœº
 typedef struct
 {
 	const motor_measure_t	*motor_point;
 	pid_type_def			speed_pid;
-	int16_t					speed_rpm;			// ·´À¡×ªËÙ
-	int16_t					speed_rpm_set;		// Ä¿±ê×ªËÙ
-	int16_t					give_current;		// PID Êä³öµçÁ÷
+	int16_t					speed_rpm;			// åé¦ˆè½¬é€Ÿ
+	int16_t					speed_rpm_set;		// ç›®æ ‡è½¬é€Ÿ
+	int16_t					give_current;		// PID è¾“å‡ºç”µæµ
 } chassis_motor_t;
 
 typedef struct
@@ -63,6 +72,7 @@ typedef struct
 
 	chassis_twist_t			chassis_speed_set;
 	chassis_motor_t			chassis_motor[4];
+	pid_type_def			follow_pid;			// åº•ç›˜è·Ÿéšäº‘å°è§’åº¦å·® PID
 
 	int16_t					rc_ch[5];
 	int16_t					spin;

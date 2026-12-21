@@ -19,8 +19,8 @@ typedef enum
 
 #define DM_LIFT_POS_DOWN        (0.0f)          // 下降目标位（下关节 4340 编码器 0 位）
 #define DM_LIFT_POS_UP          (-1.5707963f)   // 抬升目标位（下关节 4340 -PI/2）
-#define DM_SYNC_VEL             0.80f           // 初始对齐阶段上关节角速度 (rad/s)
-#define DM_LIFT_VEL             1.05f           // 同步折叠/抬升角速度 (rad/s，约 1.5s 走完 PI/2)
+#define DM_SYNC_VEL             1.20f           // 初始对齐阶段上关节角速度 (rad/s)
+#define DM_LIFT_VEL             1.5f           // 同步折叠/抬升角速度 (rad/s，约 1.5s 走完 PI/2)
 
 /* 软限位保护（按实际机械限位留余量，已为抬升态 ±20° Pitch 预留空间） */
 #define DM_4340_POS_MIN         (-1.60f)
@@ -45,11 +45,15 @@ typedef enum
 #define DM_CH4_RELEASE_THRES    (-50)           // 判定松手的拨轮阈值
 #define DM_CH4_HOLD_MS          300u            // 长按触发时长 (ms)
 
-/* 右摇杆上下 (rc.ch[1]) 调整 Pitch 角度（仅抬升态可调，下降态自动回 0° 保持水平） */
+/* 右摇杆上下 (rc.ch[1]) 调整 Pitch 角度（仅最高处到位后可调 ±20°；折叠全程低头防干涉，到底回 0°） */
 #define DM_PITCH_LIMIT_RAD      (0.3490659f)    // Pitch 限幅 ±20° (20 * PI / 180)
 #define DM_PITCH_MAX_VEL        (0.60f)         // 满杆 Pitch 调整角速度 (rad/s，约 34°/s)
+#define DM_PITCH_RESET_VEL      (1.20f)         // 折叠前低头/到底回正角速度 (rad/s)
+#define DM_FOLD_PITCH_DOWN_RAD  (0.25f)         // 折叠过程中保持的朝下低头偏置 (rad，约 +10°，正值为朝下，抵消滞后防抬头撞限位)
+#define DM_UP_ARRIVE_ERR        (0.08f)         // 判定已到达最高处的误差阈值 (rad，约 4.6°)
+#define DM_DOWN_ARRIVE_POS      (-0.05f)        // 判定已降到底部的阈值 (rad)
 #define DM_PITCH_RC_DEADZONE    (20)            // 右摇杆死区
-#define DM_PITCH_DIR            (-1.0f)          // 推杆方向（若上下反了改为 -1.0f）
+#define DM_PITCH_DIR            (-1.0f)         // 推杆方向（保持你已调好的方向）
 
 extern motor_t dm_motor_4340, dm_motor_4310;
 extern volatile dm_lift_state_e dm_lift_state;

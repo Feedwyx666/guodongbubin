@@ -114,25 +114,25 @@ static fp32 dm_update_pitch_offset(const RC_ctrl_t *rc)
     return pitch_vel;
 }
 
-/* 下降态平滑将 Pitch 偏移角拉回 0°（保持水平，防止切回下降态时突变甩头） */
-static fp32 dm_ramp_pitch_to_zero(void)
+/* 平滑将 Pitch 偏移角斜坡过渡到指定目标角 target_rad，返回速度前馈 */
+static fp32 dm_ramp_pitch_to(fp32 target_rad, fp32 vel_max)
 {
-    fp32 step = DM_PITCH_MAX_VEL * DM_CTRL_DT;
+    fp32 step = vel_max * DM_CTRL_DT;
     fp32 pitch_vel = 0.0f;
 
-    if (dm_pitch_offset > step)
-    {
-        dm_pitch_offset -= step;
-        pitch_vel = -DM_PITCH_MAX_VEL;
-    }
-    else if (dm_pitch_offset < -step)
+    if (target_rad - dm_pitch_offset > step)
     {
         dm_pitch_offset += step;
-        pitch_vel = DM_PITCH_MAX_VEL;
+        pitch_vel = vel_max;
+    }
+    else if (target_rad - dm_pitch_offset < -step)
+    {
+        dm_pitch_offset -= step;
+        pitch_vel = -vel_max;
     }
     else
     {
-        dm_pitch_offset = 0.0f;
+        dm_pitch_offset = target_rad;
         pitch_vel = 0.0f;
     }
 
@@ -269,9 +269,27 @@ void DM_Motor_Task(void const * argument)
 
             case DM_STATE_DOWN:
             {
-                /* 下降位置：缓慢同步回到 0 位，且 Pitch 平滑归零并锁定在 0°（不响应摇杆） */
-                fp32 pitch_vel = dm_ramp_pitch_to_zero();
-                dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel);
+                /* 折叠/下降过程（正偏移为低头朝下，负偏移为抬头朝上）：
+                 * 1. 若当前 Pitch 朝上 (<0)，下关节先暂缓下降，等上关节快速低头到 >=0 再开始折；
+                 * 2. 折叠下降全程保持朝下偏置 DM_FOLD_PITCH_DOWN_RAD (+0.18 rad ≈ 10°)，确保云台始终朝下不顶限位；
+                 * 3. 降到底部 (0 位) 后平滑回正到 0° 水平锁定（全程屏蔽右摇杆 Pitch）。 */
+                fp32 pitch_vel = 0.0f;
+                if (dm_pitch_offset < 0.0f)
+                {
+                    pitch_vel = dm_ramp_pitch_to(DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
+                    dm_sync_move_to(lift_pos_set, &lift_pos_set, pitch_vel);
+                }
+                else if (dm_motor_4340.para.pos < DM_DOWN_ARRIVE_POS || fabsf(lift_pos_set - DM_LIFT_POS_DOWN) > 0.02f)
+                {
+                    pitch_vel = dm_ramp_pitch_to(DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
+                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel);
+                }
+                else
+                {
+                    pitch_vel = dm_ramp_pitch_to(0.0f, DM_PITCH_MAX_VEL);
+                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel);
+                }
+
                 if (dm_check_ch4_toggle(pm_GimbalRCPoint))
                 {
                     dm_lift_state = DM_STATE_UP;
@@ -281,8 +299,20 @@ void DM_Motor_Task(void const * argument)
 
             case DM_STATE_UP:
             {
-                /* 抬升位置：缓慢同步抬升到 -PI/2 并支持右摇杆 ±20° Pitch 调节 */
-                fp32 pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                /* 抬升位置：
+                 * 1. 抬升途中保持 Pitch=0°（自然跟随微朝下，不响应摇杆）；
+                 * 2. 到达最高处 (-PI/2) 后才解锁右摇杆 ±20° Pitch 调节。 */
+                fp32 pitch_vel = 0.0f;
+                if (fabsf(dm_motor_4340.para.pos - DM_LIFT_POS_UP) <= DM_UP_ARRIVE_ERR
+                    && fabsf(lift_pos_set - DM_LIFT_POS_UP) < 0.02f)
+                {
+                    pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                }
+                else
+                {
+                    pitch_vel = dm_ramp_pitch_to(0.0f, DM_PITCH_MAX_VEL);
+                }
+
                 dm_sync_move_to(DM_LIFT_POS_UP, &lift_pos_set, pitch_vel);
                 if (dm_check_ch4_toggle(pm_GimbalRCPoint))
                 {

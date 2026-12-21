@@ -11,6 +11,7 @@
 #define PI 3.14159265f
 pid_type_def shoot_pid[4];
 fp32 shoot_pid_param[3] = {SHOOT_MOTOR_PID_KP, SHOOT_MOTOR_PID_KI, SHOOT_MOTOR_PID_KD};
+static const fp32 chassis_follow_pid_param[3] = {CHASSIS_FOLLOW_PID_KP, CHASSIS_FOLLOW_PID_KI, CHASSIS_FOLLOW_PID_KD};
 
 
 int16_t i_MotorRPM[4];
@@ -76,6 +77,7 @@ static void f_ChassisInit(chassis_para_t *chassis_set_control_point)
 	PID_init(&chassis_set_control_point->chassis_motor[1].speed_pid, PID_POSITION, shoot_pid_param, SHOOT_MOTOR_MAX_OUT, SHOOT_MOTOR_MAX_IOUT);
 	PID_init(&chassis_set_control_point->chassis_motor[2].speed_pid, PID_POSITION, shoot_pid_param, SHOOT_MOTOR_MAX_OUT, SHOOT_MOTOR_MAX_IOUT);
 	PID_init(&chassis_set_control_point->chassis_motor[3].speed_pid, PID_POSITION, shoot_pid_param, SHOOT_MOTOR_MAX_OUT, SHOOT_MOTOR_MAX_IOUT);
+	PID_init(&chassis_set_control_point->follow_pid, PID_POSITION, chassis_follow_pid_param, CHASSIS_FOLLOW_MAX_OUT, CHASSIS_FOLLOW_MAX_IOUT);
 	
 	chassis_set_control_point->chassis_remote_point = get_remote_control_point();
 
@@ -143,11 +145,13 @@ static void chassis_set_speed(chassis_para_t *chassis_set_control_point)
 	switch(chassis_set_control_point->chassis_mode)
 	{
 		case CHASSIS_NO_MOVE:
+			PID_clear(&chassis_set_control_point->follow_pid);
 			chassis_set_control_point->chassis_speed_set.vx = 0;
 			chassis_set_control_point->chassis_speed_set.vy = 0;
 			chassis_set_control_point->chassis_speed_set.wz = 0;
 			break;
 		case CHASSIS_HEADLESS:
+			PID_clear(&chassis_set_control_point->follow_pid);
 			if(chassis_set_control_point->chassis_remote_point->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP)
 				chassis_set_control_point->spin = 500;
 			else
@@ -160,13 +164,30 @@ static void chassis_set_speed(chassis_para_t *chassis_set_control_point)
 			chassis_set_control_point->chassis_speed_set.wz = chassis_set_control_point->spin;
 			break;
 		case CHASSIS_NORMAL:
+			PID_clear(&chassis_set_control_point->follow_pid);
 			chassis_set_control_point->chassis_speed_set.vy = 0;
 			chassis_set_control_point->chassis_speed_set.vx = pm_ChassisRCPoint->rc.ch[CHASSIS_X_CHANNEL];
 //			chassis_set_control_point->chassis_speed_set.vy = pm_ChassisRCPoint->rc.ch[CHASSIS_Y_CHANNEL];
 			chassis_set_control_point->chassis_speed_set.wz = pm_ChassisRCPoint->rc.ch[CHASSIS_W_CHANNEL];
 			break;
 		case CHASSIS_RECENTER:
+		{
+			/* 底盘跟随模式：左摇杆按云台方向平移，底盘通过云台相对角 PID 自动对齐车头 */
+			fp32 yaw_rel = *yaw_relatively_angle_point;
+			if (yaw_rel > CHASSIS_FOLLOW_DEADZONE)       yaw_rel -= CHASSIS_FOLLOW_DEADZONE;
+			else if (yaw_rel < -CHASSIS_FOLLOW_DEADZONE) yaw_rel += CHASSIS_FOLLOW_DEADZONE;
+			else                                         yaw_rel = 0.0f;
+
+			chassis_set_control_point->rc_ch[0] = chassis_set_control_point->chassis_remote_point->rc.ch[0];
+			chassis_set_control_point->rc_ch[1] = chassis_set_control_point->chassis_remote_point->rc.ch[1];
+			chassis_set_control_point->rc_ch[2] = chassis_set_control_point->chassis_remote_point->rc.ch[2];
+			chassis_set_control_point->rc_ch[3] = chassis_set_control_point->chassis_remote_point->rc.ch[3];
+			chassis_headless_set_control(chassis_set_control_point->rc_ch, &chassis_set_control_point->chassis_speed_set, yaw_relatively_angle_point);
+
+			chassis_set_control_point->chassis_speed_set.wz =
+				CHASSIS_FOLLOW_DIR * PID_calc(&chassis_set_control_point->follow_pid, yaw_rel, 0.0f);
 			break;
+		}
 		
 	}
 	
@@ -227,6 +248,7 @@ static void f_CMDShootMotorCurrent(chassis_para_t *chassis_set_mode_point)
 		PID_clear(&chassis_set_mode_point->chassis_motor[1].speed_pid);
 		PID_clear(&chassis_set_mode_point->chassis_motor[2].speed_pid);
 		PID_clear(&chassis_set_mode_point->chassis_motor[3].speed_pid);
+		PID_clear(&chassis_set_mode_point->follow_pid);
 	}
 	else
 	{
