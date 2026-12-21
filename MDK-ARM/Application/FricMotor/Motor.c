@@ -50,7 +50,7 @@ void Motor_Task(void const * argument)
 		chassis_calculate_wheelspeed(&chassis_para);
 		
 		f_CMDShootMotorCurrent(&chassis_para);
-		osDelay(10);
+		osDelay(1);
 	}
 	
 }

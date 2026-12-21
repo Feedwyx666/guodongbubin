@@ -38,13 +38,31 @@
 #define TRIGGER_PID_MAX_OUT     16000.0f    // M2006 限幅 10000（若为 M3508 可改为 16384）
 #define TRIGGER_PID_MAX_IOUT    2500.0f
 
+/* 拨弹电机堵转保护参数（检测卡弹 -> 自动反转退弹 -> 连续堵转停机保护） */
+#define TRIGGER_STALL_RPM_THRES 150         // 堵转转速判定阈值 (|speed_rpm| < 150)
+#define TRIGGER_STALL_CUR_THRES 6000        // 堵转电流判定阈值 (|cur| > 6000)
+#define TRIGGER_STALL_TIME_MS   250u        // 持续堵转触发退弹时长 (ms)
+#define TRIGGER_REVERSE_RPM     1500.0f     // 反转退弹目标转速 (rpm)
+#define TRIGGER_REVERSE_MS      200u        // 反转退弹持续时长 (ms)
+#define TRIGGER_MAX_RETRY       3u          // 连续退弹最大次数，超过后停转保护直到松手重按
+#define TRIGGER_CLEAR_RETRY_MS  500u        // 恢复正常拨弹满该时长后清零连续堵转计数 (ms)
+
 /* 长按 CH5 (rc.ch[4]) 状态机 */
 #define FRIC_CH5_HOLD_THRES     300         // 触发长按的拨轮阈值
 #define FRIC_CH5_RELEASE_THRES  50          // 判定松手的拨轮阈值
 #define FRIC_CH5_HOLD_MS        500u        // 长按触发时长 (ms)
 
+typedef enum
+{
+    TRIGGER_STATE_IDLE = 0,     // 待机/停止
+    TRIGGER_STATE_RUN,          // 正常拨弹
+    TRIGGER_STATE_REVERSE,      // 堵转反转退弹中
+    TRIGGER_STATE_LOCKED        // 连续堵转超限，停转保护（需松开 CH5 复位）
+} trigger_state_e;
+
 extern volatile bool b_FricStatus;
 extern volatile bool b_TriggerStatus;
+extern volatile trigger_state_e e_TriggerState;
 extern volatile fp32 f_FricTargetRPM;
 
 #endif

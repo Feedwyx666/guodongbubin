@@ -19,8 +19,8 @@ typedef enum
 
 #define DM_LIFT_POS_DOWN        (0.0f)          // 下降目标位（下关节 4340 编码器 0 位）
 #define DM_LIFT_POS_UP          (-1.5707963f)   // 抬升目标位（下关节 4340 -PI/2）
-#define DM_SYNC_VEL             0.40f           // 初始对齐阶段上关节角速度 (rad/s)
-#define DM_LIFT_VEL             0.35f           // 同步升降角速度 (rad/s，约 4.5s 走完 PI/2)
+#define DM_SYNC_VEL             0.80f           // 初始对齐阶段上关节角速度 (rad/s)
+#define DM_LIFT_VEL             1.05f           // 同步折叠/抬升角速度 (rad/s，约 1.5s 走完 PI/2)
 
 /* 软限位保护（按实际机械限位留余量，已为抬升态 ±20° Pitch 预留空间） */
 #define DM_4340_POS_MIN         (-1.60f)

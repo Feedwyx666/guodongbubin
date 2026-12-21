@@ -95,7 +95,7 @@ static void gimbal_init(gimbal_para_t *gimbal_init_point)
 
 #define RC_DEADZONE         10.0f    // 摇杆死区
 #define RC_MAX_VALUE        660.0f   // DJI 遥控器单轴量程
-#define YAW_EXPO_ALPHA      1.0f     // 立方曲线权重 [0~1]，越大微调越细腻
+#define YAW_EXPO_ALPHA      0.6f     // 立方曲线权重 [0~1]，越大微调越细腻
 #define YAW_MAX_OMEGA       10.0f     // 满杆最大角速度 (rad/s)，约 258°/s
 #define YAW_LPF_DT          0.001f   // 任务周期 (s)，1ms 填 0.001f；10ms 填 0.01f
 #define YAW_LPF_TAU         0.015f   // 低通时间常数 (s)，推荐 0.010 ~ 0.020f
