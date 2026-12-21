@@ -9,9 +9,9 @@
 static CAN_TxHeaderTypeDef  dm_tx_message;
 //static uint8_t              dm_can_send_data[8];
 /**
-  * @brief          ·¢ËÍµç»ú¿ØÖÆµçÁ÷(0x205,0x206,0x207,0x208)
-  * @param[in]      motor1: (0x205) 2006µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor2: (0x206) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
+  * @brief          å‘é€ç”µæœºæŽ§åˆ¶ç”µæµ(0x205,0x206,0x207,0x208)
+  * @param[in]      motor1: (0x205) 2006ç”µæœºæŽ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor2: (0x206) 6020ç”µæœºæŽ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
   * @retval         none
   */
 void canx_send_data(CAN_HandleTypeDef* hcan, uint16_t id, uint8_t *data, uint32_t len)
@@ -30,17 +30,19 @@ void canx_send_data(CAN_HandleTypeDef* hcan, uint16_t id, uint8_t *data, uint32_
 //    dm_can_send_data[5] = 0;
 //    dm_can_send_data[6] = 0;
 //    dm_can_send_data[7] = 0;
+    taskENTER_CRITICAL();
     HAL_CAN_AddTxMessage(hcan, &dm_tx_message, data, &send_mail_box);
+    taskEXIT_CRITICAL();
 }
 
 /**
 ************************************************************************
-* @brief:      	dm4310_enable: ÆôÓÃDM4310µç»ú¿ØÖÆÄ£Ê½º¯Êý
-* @param[in]:   hcan:    Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor:   Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ¿ØÖÆ²ÎÊý
+* @brief:      	dm4310_enable: å¯ç”¨DM4310ç”µæœºæŽ§åˆ¶æ¨¡å¼å‡½æ•°
+* @param[in]:   hcan:    æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor:   æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’ŒæŽ§åˆ¶å‚æ•°
 * @retval:     	void
-* @details:    	¸ù¾Ýµç»ú¿ØÖÆÄ£Ê½ÆôÓÃÏàÓ¦µÄÄ£Ê½£¬Í¨¹ýCAN×ÜÏß·¢ËÍÆôÓÃÃüÁî
-*               Ö§³ÖµÄ¿ØÖÆÄ£Ê½°üÀ¨Î»ÖÃÄ£Ê½¡¢Î»ÖÃËÙ¶È¿ØÖÆÄ£Ê½ºÍËÙ¶È¿ØÖÆÄ£Ê½
+* @details:    	æ ¹æ®ç”µæœºæŽ§åˆ¶æ¨¡å¼å¯ç”¨ç›¸åº”çš„æ¨¡å¼ï¼Œé€šè¿‡CANæ€»çº¿å‘é€å¯ç”¨å‘½ä»¤
+*               æ”¯æŒçš„æŽ§åˆ¶æ¨¡å¼åŒ…æ‹¬ä½ç½®æ¨¡å¼ã€ä½ç½®é€Ÿåº¦æŽ§åˆ¶æ¨¡å¼å’Œé€Ÿåº¦æŽ§åˆ¶æ¨¡å¼
 ************************************************************************
 **/
 void dm4310_enable(CAN_HandleTypeDef* hcan, motor_t *motor)
@@ -60,12 +62,12 @@ void dm4310_enable(CAN_HandleTypeDef* hcan, motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_disable: ½ûÓÃDM4310µç»ú¿ØÖÆÄ£Ê½º¯Êý
-* @param[in]:   hcan:    Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor:   Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ¿ØÖÆ²ÎÊý
+* @brief:      	dm4310_disable: ç¦ç”¨DM4310ç”µæœºæŽ§åˆ¶æ¨¡å¼å‡½æ•°
+* @param[in]:   hcan:    æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor:   æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’ŒæŽ§åˆ¶å‚æ•°
 * @retval:     	void
-* @details:    	¸ù¾Ýµç»ú¿ØÖÆÄ£Ê½½ûÓÃÏàÓ¦µÄÄ£Ê½£¬Í¨¹ýCAN×ÜÏß·¢ËÍ½ûÓÃÃüÁî
-*               Ö§³ÖµÄ¿ØÖÆÄ£Ê½°üÀ¨Î»ÖÃÄ£Ê½¡¢Î»ÖÃËÙ¶È¿ØÖÆÄ£Ê½ºÍËÙ¶È¿ØÖÆÄ£Ê½
+* @details:    	æ ¹æ®ç”µæœºæŽ§åˆ¶æ¨¡å¼ç¦ç”¨ç›¸åº”çš„æ¨¡å¼ï¼Œé€šè¿‡CANæ€»çº¿å‘é€ç¦ç”¨å‘½ä»¤
+*               æ”¯æŒçš„æŽ§åˆ¶æ¨¡å¼åŒ…æ‹¬ä½ç½®æ¨¡å¼ã€ä½ç½®é€Ÿåº¦æŽ§åˆ¶æ¨¡å¼å’Œé€Ÿåº¦æŽ§åˆ¶æ¨¡å¼
 ************************************************************************
 **/
 void dm4310_disable(CAN_HandleTypeDef* hcan, motor_t *motor)
@@ -86,12 +88,12 @@ void dm4310_disable(CAN_HandleTypeDef* hcan, motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_ctrl_send: ·¢ËÍDM4310µç»ú¿ØÖÆÃüÁîº¯Êý
-* @param[in]:   hcan:    Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor:   Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ¿ØÖÆ²ÎÊý
+* @brief:      	dm4310_ctrl_send: å‘é€DM4310ç”µæœºæŽ§åˆ¶å‘½ä»¤å‡½æ•°
+* @param[in]:   hcan:    æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor:   æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’ŒæŽ§åˆ¶å‚æ•°
 * @retval:     	void
-* @details:    	¸ù¾Ýµç»ú¿ØÖÆÄ£Ê½·¢ËÍÏàÓ¦µÄÃüÁîµ½DM4310µç»ú
-*               Ö§³ÖµÄ¿ØÖÆÄ£Ê½°üÀ¨Î»ÖÃÄ£Ê½¡¢Î»ÖÃËÙ¶È¿ØÖÆÄ£Ê½ºÍËÙ¶È¿ØÖÆÄ£Ê½
+* @details:    	æ ¹æ®ç”µæœºæŽ§åˆ¶æ¨¡å¼å‘é€ç›¸åº”çš„å‘½ä»¤åˆ°DM4310ç”µæœº
+*               æ”¯æŒçš„æŽ§åˆ¶æ¨¡å¼åŒ…æ‹¬ä½ç½®æ¨¡å¼ã€ä½ç½®é€Ÿåº¦æŽ§åˆ¶æ¨¡å¼å’Œé€Ÿåº¦æŽ§åˆ¶æ¨¡å¼
 ************************************************************************
 **/
 void dm4310_ctrl_send(CAN_HandleTypeDef* hcan, motor_t *motor)
@@ -111,11 +113,11 @@ void dm4310_ctrl_send(CAN_HandleTypeDef* hcan, motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_set: ÉèÖÃDM4310µç»ú¿ØÖÆ²ÎÊýº¯Êý
-* @param[in]:   motor:   Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ¿ØÖÆ²ÎÊý
+* @brief:      	dm4310_set: è®¾ç½®DM4310ç”µæœºæŽ§åˆ¶å‚æ•°å‡½æ•°
+* @param[in]:   motor:   æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’ŒæŽ§åˆ¶å‚æ•°
 * @retval:     	void
-* @details:    	¸ù¾ÝÃüÁî²ÎÊýÉèÖÃDM4310µç»úµÄ¿ØÖÆ²ÎÊý£¬°üÀ¨Î»ÖÃ¡¢ËÙ¶È¡¢
-*               ±ÈÀýÔöÒæ(KP)¡¢Î¢·ÖÔöÒæ(KD)ºÍÅ¤¾Ø
+* @details:    	æ ¹æ®å‘½ä»¤å‚æ•°è®¾ç½®DM4310ç”µæœºçš„æŽ§åˆ¶å‚æ•°ï¼ŒåŒ…æ‹¬ä½ç½®ã€é€Ÿåº¦ã€
+*               æ¯”ä¾‹å¢žç›Š(KP)ã€å¾®åˆ†å¢žç›Š(KD)å’Œæ‰­çŸ©
 ************************************************************************
 **/
 void dm4310_set(motor_t *motor)
@@ -129,11 +131,11 @@ void dm4310_set(motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_clear: Çå³ýDM4310µç»ú¿ØÖÆ²ÎÊýº¯Êý
-* @param[in]:   motor:   Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ¿ØÖÆ²ÎÊý
+* @brief:      	dm4310_clear: æ¸…é™¤DM4310ç”µæœºæŽ§åˆ¶å‚æ•°å‡½æ•°
+* @param[in]:   motor:   æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’ŒæŽ§åˆ¶å‚æ•°
 * @retval:     	void
-* @details:    	½«DM4310µç»úµÄÃüÁî²ÎÊýºÍ¿ØÖÆ²ÎÊýÇåÁã£¬°üÀ¨Î»ÖÃ¡¢ËÙ¶È¡¢
-*               ±ÈÀýÔöÒæ(KP)¡¢Î¢·ÖÔöÒæ(KD)ºÍÅ¤¾Ø
+* @details:    	å°†DM4310ç”µæœºçš„å‘½ä»¤å‚æ•°å’ŒæŽ§åˆ¶å‚æ•°æ¸…é›¶ï¼ŒåŒ…æ‹¬ä½ç½®ã€é€Ÿåº¦ã€
+*               æ¯”ä¾‹å¢žç›Š(KP)ã€å¾®åˆ†å¢žç›Š(KD)å’Œæ‰­çŸ©
 ************************************************************************
 **/
 void dm4310_clear_para(motor_t *motor)
@@ -152,11 +154,11 @@ void dm4310_clear_para(motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_clear_err: Çå³ýDM4310µç»ú´íÎóº¯Êý
-* @param[in]:   hcan: 	 Ö¸ÏòCAN¿ØÖÆ½á¹¹ÌåµÄÖ¸Õë
-* @param[in]:  	motor:   Ö¸Ïòµç»ú½á¹¹ÌåµÄÖ¸Õë
+* @brief:      	dm4310_clear_err: æ¸…é™¤DM4310ç”µæœºé”™è¯¯å‡½æ•°
+* @param[in]:   hcan: 	 æŒ‡å‘CANæŽ§åˆ¶ç»“æž„ä½“çš„æŒ‡é’ˆ
+* @param[in]:  	motor:   æŒ‡å‘ç”µæœºç»“æž„ä½“çš„æŒ‡é’ˆ
 * @retval:     	void
-* @details:    	¸ù¾Ýµç»úµÄ¿ØÖÆÄ£Ê½£¬µ÷ÓÃ¶ÔÓ¦Ä£Ê½µÄÇå³ý´íÎóº¯Êý
+* @details:    	æ ¹æ®ç”µæœºçš„æŽ§åˆ¶æ¨¡å¼ï¼Œè°ƒç”¨å¯¹åº”æ¨¡å¼çš„æ¸…é™¤é”™è¯¯å‡½æ•°
 ************************************************************************
 **/
 void dm4310_clear_err(CAN_HandleTypeDef* hcan, motor_t *motor)
@@ -176,12 +178,12 @@ void dm4310_clear_err(CAN_HandleTypeDef* hcan, motor_t *motor)
 }
 /**
 ************************************************************************
-* @brief:      	dm4310_fbdata: »ñÈ¡DM4310µç»ú·´À¡Êý¾Ýº¯Êý
-* @param[in]:   motor:    Ö¸Ïòmotor_t½á¹¹µÄÖ¸Õë£¬°üº¬µç»úÏà¹ØÐÅÏ¢ºÍ·´À¡Êý¾Ý
-* @param[in]:   rx_data:  Ö¸Ïò°üº¬·´À¡Êý¾ÝµÄÊý×éÖ¸Õë
+* @brief:      	dm4310_fbdata: èŽ·å–DM4310ç”µæœºåé¦ˆæ•°æ®å‡½æ•°
+* @param[in]:   motor:    æŒ‡å‘motor_tç»“æž„çš„æŒ‡é’ˆï¼ŒåŒ…å«ç”µæœºç›¸å…³ä¿¡æ¯å’Œåé¦ˆæ•°æ®
+* @param[in]:   rx_data:  æŒ‡å‘åŒ…å«åé¦ˆæ•°æ®çš„æ•°ç»„æŒ‡é’ˆ
 * @retval:     	void
-* @details:    	´Ó½ÓÊÕµ½µÄÊý¾ÝÖÐÌáÈ¡DM4310µç»úµÄ·´À¡ÐÅÏ¢£¬°üÀ¨µç»úID¡¢
-*               ×´Ì¬¡¢Î»ÖÃ¡¢ËÙ¶È¡¢Å¤¾ØÒÔ¼°Ïà¹ØÎÂ¶È²ÎÊý
+* @details:    	ä»ŽæŽ¥æ”¶åˆ°çš„æ•°æ®ä¸­æå–DM4310ç”µæœºçš„åé¦ˆä¿¡æ¯ï¼ŒåŒ…æ‹¬ç”µæœºIDã€
+*               çŠ¶æ€ã€ä½ç½®ã€é€Ÿåº¦ã€æ‰­çŸ©ä»¥åŠç›¸å…³æ¸©åº¦å‚æ•°
 ************************************************************************
 **/
 void dm4310_fbdata(motor_t *motor, uint8_t *rx_data)
@@ -200,31 +202,33 @@ void dm4310_fbdata(motor_t *motor, uint8_t *rx_data)
 
 /**
 ************************************************************************
-* @brief:      	float_to_uint: ¸¡µãÊý×ª»»ÎªÎÞ·ûºÅÕûÊýº¯Êý
-* @param[in]:   x_float:	´ý×ª»»µÄ¸¡µãÊý
-* @param[in]:   x_min:		·¶Î§×îÐ¡Öµ
-* @param[in]:   x_max:		·¶Î§×î´óÖµ
-* @param[in]:   bits: 		Ä¿±êÎÞ·ûºÅÕûÊýµÄÎ»Êý
-* @retval:     	ÎÞ·ûºÅÕûÊý½á¹û
-* @details:    	½«¸ø¶¨µÄ¸¡µãÊý x ÔÚÖ¸¶¨·¶Î§ [x_min, x_max] ÄÚ½øÐÐÏßÐÔÓ³Éä£¬Ó³Éä½á¹ûÎªÒ»¸öÖ¸¶¨Î»ÊýµÄÎÞ·ûºÅÕûÊý
+* @brief:      	float_to_uint: æµ®ç‚¹æ•°è½¬æ¢ä¸ºæ— ç¬¦å·æ•´æ•°å‡½æ•°
+* @param[in]:   x_float:	å¾…è½¬æ¢çš„æµ®ç‚¹æ•°
+* @param[in]:   x_min:		èŒƒå›´æœ€å°å€¼
+* @param[in]:   x_max:		èŒƒå›´æœ€å¤§å€¼
+* @param[in]:   bits: 		ç›®æ ‡æ— ç¬¦å·æ•´æ•°çš„ä½æ•°
+* @retval:     	æ— ç¬¦å·æ•´æ•°ç»“æžœ
+* @details:    	å°†ç»™å®šçš„æµ®ç‚¹æ•° x åœ¨æŒ‡å®šèŒƒå›´ [x_min, x_max] å†…è¿›è¡Œçº¿æ€§æ˜ å°„ï¼Œæ˜ å°„ç»“æžœä¸ºä¸€ä¸ªæŒ‡å®šä½æ•°çš„æ— ç¬¦å·æ•´æ•°
 ************************************************************************
 **/
 int float_to_uint(float x_float, float x_min, float x_max, int bits)
 {
 	/* Converts a float to an unsigned int, given range and number of bits */
+	if (x_float > x_max) x_float = x_max;
+	if (x_float < x_min) x_float = x_min;
 	float span = x_max - x_min;
 	float offset = x_min;
 	return (int) ((x_float-offset)*((float)((1<<bits)-1))/span);
 }
 /**
 ************************************************************************
-* @brief:      	uint_to_float: ÎÞ·ûºÅÕûÊý×ª»»Îª¸¡µãÊýº¯Êý
-* @param[in]:   x_int: ´ý×ª»»µÄÎÞ·ûºÅÕûÊý
-* @param[in]:   x_min: ·¶Î§×îÐ¡Öµ
-* @param[in]:   x_max: ·¶Î§×î´óÖµ
-* @param[in]:   bits:  ÎÞ·ûºÅÕûÊýµÄÎ»Êý
-* @retval:     	¸¡µãÊý½á¹û
-* @details:    	½«¸ø¶¨µÄÎÞ·ûºÅÕûÊý x_int ÔÚÖ¸¶¨·¶Î§ [x_min, x_max] ÄÚ½øÐÐÏßÐÔÓ³Éä£¬Ó³Éä½á¹ûÎªÒ»¸ö¸¡µãÊý
+* @brief:      	uint_to_float: æ— ç¬¦å·æ•´æ•°è½¬æ¢ä¸ºæµ®ç‚¹æ•°å‡½æ•°
+* @param[in]:   x_int: å¾…è½¬æ¢çš„æ— ç¬¦å·æ•´æ•°
+* @param[in]:   x_min: èŒƒå›´æœ€å°å€¼
+* @param[in]:   x_max: èŒƒå›´æœ€å¤§å€¼
+* @param[in]:   bits:  æ— ç¬¦å·æ•´æ•°çš„ä½æ•°
+* @retval:     	æµ®ç‚¹æ•°ç»“æžœ
+* @details:    	å°†ç»™å®šçš„æ— ç¬¦å·æ•´æ•° x_int åœ¨æŒ‡å®šèŒƒå›´ [x_min, x_max] å†…è¿›è¡Œçº¿æ€§æ˜ å°„ï¼Œæ˜ å°„ç»“æžœä¸ºä¸€ä¸ªæµ®ç‚¹æ•°
 ************************************************************************
 **/
 float uint_to_float(int x_int, float x_min, float x_max, int bits)
@@ -237,12 +241,12 @@ float uint_to_float(int x_int, float x_min, float x_max, int bits)
 
 /**
 ************************************************************************
-* @brief:      	enable_motor_mode: ÆôÓÃµç»úÄ£Ê½º¯Êý
-* @param[in]:   hcan:     Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor_id: µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   mode_id:  Ä£Ê½ID£¬Ö¸¶¨Òª¿ªÆôµÄÄ£Ê½
+* @brief:      	enable_motor_mode: å¯ç”¨ç”µæœºæ¨¡å¼å‡½æ•°
+* @param[in]:   hcan:     æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor_id: ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   mode_id:  æ¨¡å¼IDï¼ŒæŒ‡å®šè¦å¼€å¯çš„æ¨¡å¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòÌØ¶¨µç»ú·¢ËÍÆôÓÃÌØ¶¨Ä£Ê½µÄÃüÁî
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç‰¹å®šç”µæœºå‘é€å¯ç”¨ç‰¹å®šæ¨¡å¼çš„å‘½ä»¤
 ************************************************************************
 **/
 void enable_motor_mode(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
@@ -263,12 +267,12 @@ void enable_motor_mode(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode
 }
 /**
 ************************************************************************
-* @brief:      	disable_motor_mode: ½ûÓÃµç»úÄ£Ê½º¯Êý
-* @param[in]:   hcan:     Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor_id: µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   mode_id:  Ä£Ê½ID£¬Ö¸¶¨Òª½ûÓÃµÄÄ£Ê½
+* @brief:      	disable_motor_mode: ç¦ç”¨ç”µæœºæ¨¡å¼å‡½æ•°
+* @param[in]:   hcan:     æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor_id: ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   mode_id:  æ¨¡å¼IDï¼ŒæŒ‡å®šè¦ç¦ç”¨çš„æ¨¡å¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòÌØ¶¨µç»ú·¢ËÍ½ûÓÃÌØ¶¨Ä£Ê½µÄÃüÁî
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç‰¹å®šç”µæœºå‘é€ç¦ç”¨ç‰¹å®šæ¨¡å¼çš„å‘½ä»¤
 ************************************************************************
 **/
 void disable_motor_mode(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
@@ -289,12 +293,12 @@ void disable_motor_mode(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mod
 }
 /**
 ************************************************************************
-* @brief:      	save_pos_zero: ±£´æÎ»ÖÃÁãµãº¯Êý
-* @param[in]:   hcan:     Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor_id: µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   mode_id:  Ä£Ê½ID£¬Ö¸¶¨Òª±£´æÎ»ÖÃÁãµãµÄÄ£Ê½
+* @brief:      	save_pos_zero: ä¿å­˜ä½ç½®é›¶ç‚¹å‡½æ•°
+* @param[in]:   hcan:     æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor_id: ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   mode_id:  æ¨¡å¼IDï¼ŒæŒ‡å®šè¦ä¿å­˜ä½ç½®é›¶ç‚¹çš„æ¨¡å¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòÌØ¶¨µç»ú·¢ËÍ±£´æÎ»ÖÃÁãµãµÄÃüÁî
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç‰¹å®šç”µæœºå‘é€ä¿å­˜ä½ç½®é›¶ç‚¹çš„å‘½ä»¤
 ************************************************************************
 **/
 void save_pos_zero(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
@@ -315,12 +319,12 @@ void save_pos_zero(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
 }
 /**
 ************************************************************************
-* @brief:      	clear_err: Çå³ýµç»ú´íÎóº¯Êý
-* @param[in]:   hcan:     Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë
-* @param[in]:   motor_id: µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   mode_id:  Ä£Ê½ID£¬Ö¸¶¨ÒªÇå³ý´íÎóµÄÄ£Ê½
+* @brief:      	clear_err: æ¸…é™¤ç”µæœºé”™è¯¯å‡½æ•°
+* @param[in]:   hcan:     æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆ
+* @param[in]:   motor_id: ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   mode_id:  æ¨¡å¼IDï¼ŒæŒ‡å®šè¦æ¸…é™¤é”™è¯¯çš„æ¨¡å¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòÌØ¶¨µç»ú·¢ËÍÇå³ý´íÎóµÄÃüÁî¡£
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç‰¹å®šç”µæœºå‘é€æ¸…é™¤é”™è¯¯çš„å‘½ä»¤ã€‚
 ************************************************************************
 **/
 void clear_err(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
@@ -341,16 +345,16 @@ void clear_err(CAN_HandleTypeDef* hcan, uint16_t motor_id, uint16_t mode_id)
 }
 /**
 ************************************************************************
-* @brief:      	mit_ctrl: MITÄ£Ê½ÏÂµÄµç»ú¿ØÖÆº¯Êý
-* @param[in]:   hcan:			Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë£¬ÓÃÓÚÖ¸¶¨CAN×ÜÏß
-* @param[in]:   motor_id:	µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   pos:			Î»ÖÃ¸ø¶¨Öµ
-* @param[in]:   vel:			ËÙ¶È¸ø¶¨Öµ
-* @param[in]:   kp:				Î»ÖÃ±ÈÀýÏµÊý
-* @param[in]:   kd:				Î»ÖÃÎ¢·ÖÏµÊý
-* @param[in]:   torq:			×ª¾Ø¸ø¶¨Öµ
+* @brief:      	mit_ctrl: MITæ¨¡å¼ä¸‹çš„ç”µæœºæŽ§åˆ¶å‡½æ•°
+* @param[in]:   hcan:			æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆï¼Œç”¨äºŽæŒ‡å®šCANæ€»çº¿
+* @param[in]:   motor_id:	ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   pos:			ä½ç½®ç»™å®šå€¼
+* @param[in]:   vel:			é€Ÿåº¦ç»™å®šå€¼
+* @param[in]:   kp:				ä½ç½®æ¯”ä¾‹ç³»æ•°
+* @param[in]:   kd:				ä½ç½®å¾®åˆ†ç³»æ•°
+* @param[in]:   torq:			è½¬çŸ©ç»™å®šå€¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòµç»ú·¢ËÍMITÄ£Ê½ÏÂµÄ¿ØÖÆÖ¡¡£
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç”µæœºå‘é€MITæ¨¡å¼ä¸‹çš„æŽ§åˆ¶å¸§ã€‚
 ************************************************************************
 **/
 void mit_ctrl(CAN_HandleTypeDef* hcan, uint16_t motor_id, float pos, float vel,float kp, float kd, float torq)
@@ -378,12 +382,12 @@ void mit_ctrl(CAN_HandleTypeDef* hcan, uint16_t motor_id, float pos, float vel,f
 }
 /**
 ************************************************************************
-* @brief:      	pos_speed_ctrl: Î»ÖÃËÙ¶È¿ØÖÆº¯Êý
-* @param[in]:   hcan:			Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë£¬ÓÃÓÚÖ¸¶¨CAN×ÜÏß
-* @param[in]:   motor_id:	µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   vel:			ËÙ¶È¸ø¶¨Öµ
+* @brief:      	pos_speed_ctrl: ä½ç½®é€Ÿåº¦æŽ§åˆ¶å‡½æ•°
+* @param[in]:   hcan:			æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆï¼Œç”¨äºŽæŒ‡å®šCANæ€»çº¿
+* @param[in]:   motor_id:	ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   vel:			é€Ÿåº¦ç»™å®šå€¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòµç»ú·¢ËÍÎ»ÖÃËÙ¶È¿ØÖÆÃüÁî
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç”µæœºå‘é€ä½ç½®é€Ÿåº¦æŽ§åˆ¶å‘½ä»¤
 ************************************************************************
 **/
 void pos_speed_ctrl(CAN_HandleTypeDef* hcan,uint16_t motor_id, float pos, float vel)
@@ -410,12 +414,12 @@ void pos_speed_ctrl(CAN_HandleTypeDef* hcan,uint16_t motor_id, float pos, float 
 }
 /**
 ************************************************************************
-* @brief:      	speed_ctrl: ËÙ¶È¿ØÖÆº¯Êý
-* @param[in]:   hcan: 		Ö¸ÏòCAN_HandleTypeDef½á¹¹µÄÖ¸Õë£¬ÓÃÓÚÖ¸¶¨CAN×ÜÏß
-* @param[in]:   motor_id: µç»úID£¬Ö¸¶¨Ä¿±êµç»ú
-* @param[in]:   vel: 			ËÙ¶È¸ø¶¨Öµ
+* @brief:      	speed_ctrl: é€Ÿåº¦æŽ§åˆ¶å‡½æ•°
+* @param[in]:   hcan: 		æŒ‡å‘CAN_HandleTypeDefç»“æž„çš„æŒ‡é’ˆï¼Œç”¨äºŽæŒ‡å®šCANæ€»çº¿
+* @param[in]:   motor_id: ç”µæœºIDï¼ŒæŒ‡å®šç›®æ ‡ç”µæœº
+* @param[in]:   vel: 			é€Ÿåº¦ç»™å®šå€¼
 * @retval:     	void
-* @details:    	Í¨¹ýCAN×ÜÏßÏòµç»ú·¢ËÍËÙ¶È¿ØÖÆÃüÁî
+* @details:    	é€šè¿‡CANæ€»çº¿å‘ç”µæœºå‘é€é€Ÿåº¦æŽ§åˆ¶å‘½ä»¤
 ************************************************************************
 **/
 void speed_ctrl(CAN_HandleTypeDef* hcan,uint16_t motor_id, float vel)

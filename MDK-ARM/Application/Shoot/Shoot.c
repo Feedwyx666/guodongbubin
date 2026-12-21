@@ -8,95 +8,277 @@
 #include "Button.h"
 #include "bsp_buzzer.h"
 #include "Motor.h"
+#include "CAN_receive.h"
+#include "pid.h"
 
 uint8_t us_LoadNumber = 0;
 uint8_t us_CH3cnt = 0, us_ButtonCnt = 0;
 uint8_t us_IDLEcnt = 0;
 
+/* Êë©Êì¶ËΩÆÔºàCAN2 ID 1 / ID 2Ôºâ‰∏éÊã®ÂºπÔºàCAN1 ID 6ÔºâÁä∂ÊÄÅÂèäÊéßÂà∂ÂèòÈáè */
+volatile bool b_FricStatus = false;
+volatile bool b_TriggerStatus = false;
+volatile fp32 f_FricTargetRPM = 0.0f;
+
+static pid_type_def fric_pid[2];
+static pid_type_def trigger_pid;
+static const fp32 fric_pid_param[3]    = {FRIC_PID_KP, FRIC_PID_KI, FRIC_PID_KD};
+static const fp32 trigger_pid_param[3] = {TRIGGER_PID_KP, TRIGGER_PID_KI, TRIGGER_PID_KD};
+
+static const motor_measure_t *pm_FricMotor1   = NULL;  // CAN2 ID 1 (0x201)
+static const motor_measure_t *pm_FricMotor2   = NULL;  // CAN2 ID 2 (0x202)
+static const motor_measure_t *pm_TriggerMotor = NULL;  // CAN1 ID 6 (0x206)
+
+static uint8_t  us_CH5HoldStatus = CH5_NOTHOLD;
+static uint16_t ui_CH5_TIM = 0;
+static uint16_t ui_TriggerDelayMs = 0;
 
 void f_Servo_Load(void);
 void f_Servo_Reload(void);
-#define DO   262   // ÷–“Ù do
-  #define RE   294
-  #define MI   330
-  #define FA   349
-  #define SOL  392
-  #define LA   440
-  #define SI   494
-  #define DO_H 523   // ∏ﬂ“Ù do
-  #define REST 0     // –›÷π∑˚
-  #define DO_H   523
+
+#define DO     262   // ‰∏≠Èü≥ do
+#define RE     294
+#define MI     330
+#define FA     349
+#define SOL    392
+#define LA     440
+#define SI     494
+#define DO_H   523   // È´òÈü≥ do
+#define REST   0     // ‰ºëÊ≠¢Á¨¶
 #define RE_H   587
 #define MI_H   659
 #define FA_H   698
 #define SOL_H  784
 #define LA_H   880
 #define SI_H   988
+
 extern TIM_HandleTypeDef htim4;
+
 void Buzzer_Music_Init(void)
-  {
-      __HAL_TIM_SET_PRESCALER(&htim4, 83);
-      HAL_TIM_GenerateEvent(&htim4, TIM_EVENTSOURCE_UPDATE); // »√ PSC ¡¢º¥…˙–ß
-  }
-  void Buzzer_Play(uint16_t freq, uint16_t dur_ms)
-  {
-      if (freq == 0) {                                  // –›÷π∑˚ °˙ ≤ªœÏ
-          __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
-      } else {
-          uint32_t arr = 1000000UL / freq - 1;          // ARR = 1MHz/f - 1
-          __HAL_TIM_SET_COUNTER(&htim4, 0);             // «Â¡„º∆ ˝£¨±‹√‚∏ƒ ARR À≤º‰“Á≥ˆ
-          __HAL_TIM_SET_AUTORELOAD(&htim4, arr);        // …Ë∂®∆µ¬ 
-          __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 2); // 50% ’ºø’±»
-      }
-      osDelay(dur_ms);                                   // œÏπª ±≥§
-  }
-  typedef struct { uint16_t freq; uint16_t dur; } Note_t;
+{
+    __HAL_TIM_SET_PRESCALER(&htim4, 83);
+    HAL_TIM_GenerateEvent(&htim4, TIM_EVENTSOURCE_UPDATE);
+}
 
-  const Note_t Twinkle[] = {
-      {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
-      {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
-      {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
-      {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
-      {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
-      {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
-  };
+void Buzzer_Play(uint16_t freq, uint16_t dur_ms)
+{
+    if (freq == 0) {
+        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+    } else {
+        uint32_t arr = 1000000UL / freq - 1;
+        __HAL_TIM_SET_COUNTER(&htim4, 0);
+        __HAL_TIM_SET_AUTORELOAD(&htim4, arr);
+        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 2);
+    }
+    osDelay(dur_ms);
+}
 
-  const Note_t VexStart[] = {
-    /* ºØΩ·∫≈Ω«£∫»˝∂Ã“ª≥§ */
+typedef struct { uint16_t freq; uint16_t dur; } Note_t;
+
+const Note_t Twinkle[] = {
+    {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
+    {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
+    {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
+    {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
+    {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
+    {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
+};
+
+const Note_t VexStart[] = {
     {SOL,150},{SOL,150},{SOL,150},{DO_H,500},
     {REST,150},
-
-    /* »˝¡¨æØ∏Ê + µ⁄∂˛…˘∫≈Ω« */
     {SOL,150},{SOL,150},{SOL,150},{MI_H,500},
     {REST,150},
-
-    /* “ÙΩ◊øÏÀŸ…œ…˝ */
     {DO,120},{RE,120},{MI,120},{FA,120},
     {SOL,120},{LA,120},{SI,120},
-
-    /* ±¨∑¢ ’Œ≤ */
     {DO_H,800},
-
-    /* ¡Ù“ªµ„Œ≤∞Õ£¨±‹√‚∫Õ∫Û–¯≤Ÿ◊˜◊≤“Ù */
     {REST,400},
 };
-  void Music_Play(const Note_t *song, uint16_t len)
-  {
-      for (uint16_t i = 0; i < len; i++) {
-          Buzzer_Play(song[i].freq, song[i].dur);
-          Buzzer_Play(REST, 20);      // √ø∏ˆ“Ù÷Æº‰¡Ù 20ms£¨±‹√‚∫˝≥…“ª∆¨
-      }
-      __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);   // ≤•ÕÍπÿ∑‰√˘∆˜
-  }
- 
+
+void Music_Play(const Note_t *song, uint16_t len)
+{
+    for (uint16_t i = 0; i < len; i++) {
+        Buzzer_Play(song[i].freq, song[i].dur);
+        Buzzer_Play(REST, 20);
+    }
+    __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+}
+
+static void shoot_motor_init(void)
+{
+    pm_FricMotor1   = get_shoot_motor_measure_point(0);  // CAN2 0x201 (ID 1)
+    pm_FricMotor2   = get_shoot_motor_measure_point(1);  // CAN2 0x202 (ID 2)
+    pm_TriggerMotor = get_trigger_motor_measure_point(); // CAN1 0x206 (ID 6)
+
+    PID_init(&fric_pid[0], PID_POSITION, fric_pid_param, FRIC_PID_MAX_OUT, FRIC_PID_MAX_IOUT);
+    PID_init(&fric_pid[1], PID_POSITION, fric_pid_param, FRIC_PID_MAX_OUT, FRIC_PID_MAX_IOUT);
+    PID_init(&trigger_pid, PID_POSITION, trigger_pid_param, TRIGGER_PID_MAX_OUT, TRIGGER_PID_MAX_IOUT);
+
+    b_FricStatus = false;
+    b_TriggerStatus = false;
+    f_FricTargetRPM = 0.0f;
+    us_CH5HoldStatus = CH5_NOTHOLD;
+    ui_CH5_TIM = 0;
+    ui_TriggerDelayMs = 0;
+
+    CAN_cmd_shoot(0, 0, 0);
+    CAN_cmd_trigger(0);
+}
+
+static void shoot_force_stop(void)
+{
+    b_FricStatus = false;
+    b_TriggerStatus = false;
+    f_FricTargetRPM = 0.0f;
+    us_CH5HoldStatus = CH5_NOTHOLD;
+    ui_CH5_TIM = 0;
+    ui_TriggerDelayMs = 0;
+
+    PID_clear(&fric_pid[0]);
+    PID_clear(&fric_pid[1]);
+    PID_clear(&trigger_pid);
+
+    CAN_cmd_shoot(0, 0, 0);
+    CAN_cmd_trigger(0);
+}
+
+/* ÈïøÊåâ CH5 (rc.ch[4]) Êª° 500ms ÂºÄÂêØÊë©Êì¶ËΩÆÔºåÊùæÂºÄÁ´ãÂç≥ÂÖ≥Èó≠ */
+static void fric_update_ch5_state(const RC_ctrl_t *rc)
+{
+    int16_t ch5 = rc->rc.ch[SHOOT_CONTROL_CHANNEL];
+
+    switch (us_CH5HoldStatus)
+    {
+        case CH5_NOTHOLD:
+            b_FricStatus = false;
+            ui_CH5_TIM = 0;
+            if (ch5 > FRIC_CH5_HOLD_THRES)
+            {
+                us_CH5HoldStatus = CH5_HOLDING;
+            }
+            break;
+
+        case CH5_HOLDING:
+            b_FricStatus = false;
+            if (ch5 <= FRIC_CH5_HOLD_THRES)
+            {
+                /* Êú™Êª° 500ms ÊèêÂâçÊùæÊâãÔºåÂèñÊ∂àÊú¨Ê¨°Ëß¶Âèë */
+                us_CH5HoldStatus = CH5_NOTHOLD;
+                ui_CH5_TIM = 0;
+            }
+            else
+            {
+                ui_CH5_TIM += SHOOT_TASK_PERIOD_MS;
+                if (ui_CH5_TIM >= FRIC_CH5_HOLD_MS)
+                {
+                    /* ÈïøÊåâÊª° 500msÔºöÂºÄÂêØÊë©Êì¶ËΩÆ */
+                    b_FricStatus = true;
+                    us_CH5HoldStatus = CH5_SIGNALTOSHOOT;
+                }
+            }
+            break;
+
+        case CH5_SIGNALTOSHOOT:
+            b_FricStatus = true;
+            if (ch5 < FRIC_CH5_RELEASE_THRES)
+            {
+                /* ÊùæÂºÄÊã®ËΩÆÔºåÁ´ãÂç≥ÂÖ≥Èó≠Êë©Êì¶ËΩÆÂíåÊã®ÂºπÔºàÂèë 0 ÁîµÊµÅÔºâ */
+                b_FricStatus = false;
+                us_CH5HoldStatus = CH5_NOTHOLD;
+                ui_CH5_TIM = 0;
+            }
+            break;
+
+        default:
+            b_FricStatus = false;
+            us_CH5HoldStatus = CH5_NOTHOLD;
+            ui_CH5_TIM = 0;
+            break;
+    }
+}
+
 void Shoot_Task(void const * argument)
 {
-	Buzzer_Music_Init();
-	Music_Play(VexStart, sizeof(VexStart)/sizeof(VexStart[0]));
-	
-	for(;;)
-	{
-		
-		osDelay(100);
-	}
+    const RC_ctrl_t *rc = get_remote_control_point();
+
+    shoot_motor_init();
+    Buzzer_Music_Init();
+    Music_Play(VexStart, sizeof(VexStart) / sizeof(VexStart[0]));
+
+    for (;;)
+    {
+        int16_t cur1 = 0, cur2 = 0, cur_trigger = 0;
+
+        rc = get_remote_control_point();
+
+        /* ÊúÄÈ´ò‰ºòÂÖàÁ∫ßÔºöÈÅ•ÊéßÂô®‰∏ãÁîµ„ÄÅÊñ≠ËÅîÊàñÊï∞ÊçÆÂá∫ÈîôÊó∂Á´ãÂç≥Êñ≠ËæìÂá∫ */
+        if (rc_is_lost()
+            || RC_data_is_error()
+            || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+        {
+            shoot_force_stop();
+        }
+        else
+        {
+            /* Ê£ÄÊµãÈïøÊåâ CH5 (rc.ch[4]) ÂºÄÂêØÊë©Êì¶ËΩÆÔºåÊùæÂºÄÁ´ãÂç≥ÂÖ≥Èó≠ */
+            fric_update_ch5_state(rc);
+
+            if (!b_FricStatus)
+            {
+                b_TriggerStatus = false;
+                f_FricTargetRPM = 0.0f;
+                ui_TriggerDelayMs = 0;
+
+                PID_clear(&fric_pid[0]);
+                PID_clear(&fric_pid[1]);
+                PID_clear(&trigger_pid);
+
+                CAN_cmd_shoot(0, 0, 0);
+                CAN_cmd_trigger(0);
+            }
+            else
+            {
+                /* 1. Êë©Êì¶ËΩÆËΩØÂêØÂä®ÊñúÂù° + Èó≠ÁéØÈÄüÂ∫¶ÊéßÂà∂ (CAN2 ID 1 & ID 2) */
+                if (f_FricTargetRPM < FRIC_TARGET_RPM)
+                {
+                    f_FricTargetRPM += FRIC_RAMP_STEP_RPM;
+                    if (f_FricTargetRPM > FRIC_TARGET_RPM)
+                        f_FricTargetRPM = FRIC_TARGET_RPM;
+                }
+                else if (f_FricTargetRPM > FRIC_TARGET_RPM)
+                {
+                    f_FricTargetRPM -= FRIC_RAMP_STEP_RPM;
+                    if (f_FricTargetRPM < FRIC_TARGET_RPM)
+                        f_FricTargetRPM = FRIC_TARGET_RPM;
+                }
+
+                cur1 = (int16_t)PID_calc(&fric_pid[0],
+                                         (fp32)pm_FricMotor1->speed_rpm,
+                                         FRIC_M1_DIR * f_FricTargetRPM);
+                cur2 = (int16_t)PID_calc(&fric_pid[1],
+                                         (fp32)pm_FricMotor2->speed_rpm,
+                                         FRIC_M2_DIR * f_FricTargetRPM);
+                CAN_cmd_shoot(cur1, cur2, 0);
+
+                /* 2. Êë©Êì¶ËΩÆÂêØÂä®Êª° 0.5s ÂêéÂÜçÂêØÂä®Êã®ÂºπÁîµÊú∫ (CAN1 ID 6) */
+                if (ui_TriggerDelayMs < TRIGGER_START_DELAY_MS)
+                {
+                    ui_TriggerDelayMs += SHOOT_TASK_PERIOD_MS;
+                    b_TriggerStatus = false;
+                    PID_clear(&trigger_pid);
+                    CAN_cmd_trigger(0);
+                }
+                else
+                {
+                    b_TriggerStatus = true;
+                    cur_trigger = (int16_t)PID_calc(&trigger_pid,
+                                                    (fp32)pm_TriggerMotor->speed_rpm,
+                                                    TRIGGER_DIR * TRIGGER_TARGET_RPM);
+                    CAN_cmd_trigger(cur_trigger);
+                }
+            }
+        }
+
+        osDelay(SHOOT_TASK_PERIOD_MS);
+    }
 }

@@ -8,49 +8,295 @@
 #include "remote_control.h"
 
 #define PI 3.14159265f
+
+typedef enum
+{
+    DM_CH4_IDLE = 0,
+    DM_CH4_HOLDING,
+    DM_CH4_WAIT_RELEASE
+} dm_ch4_state_e;
+
 motor_t dm_motor_4340, dm_motor_4310;
-fp32 theta;
-const RC_ctrl_t *pm_GimbalRCPoint;
+fp32 theta = 0.0f;
+volatile dm_lift_state_e dm_lift_state = DM_STATE_DISABLED;
+volatile fp32 dm_pitch_offset = 0.0f;
+const RC_ctrl_t *pm_GimbalRCPoint = NULL;
+
+static dm_ch4_state_e ch4_state = DM_CH4_IDLE;
+static uint16_t ch4_hold_ms = 0;
+
+static fp32 dm_clamp(fp32 val, fp32 min_val, fp32 max_val)
+{
+    if (val > max_val) return max_val;
+    if (val < min_val) return min_val;
+    return val;
+}
+
+static uint8_t dm_is_safe_stop(const RC_ctrl_t *rc)
+{
+    if (rc == NULL)
+        return 1;
+    if (rc_is_lost() || RC_data_is_error())
+        return 1;
+    if (rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+        return 1;
+    return 0;
+}
+
+/* 检测 rc.ch[4] 负方向长按超过 300ms，返回 1 表示触发一次升降切换 */
+static uint8_t dm_check_ch4_toggle(const RC_ctrl_t *rc)
+{
+    int16_t ch4 = rc->rc.ch[SHOOT_CONTROL_CHANNEL];
+    uint8_t triggered = 0;
+
+    switch (ch4_state)
+    {
+        case DM_CH4_IDLE:
+            ch4_hold_ms = 0;
+            if (ch4 < DM_CH4_HOLD_THRES)
+            {
+                ch4_state = DM_CH4_HOLDING;
+            }
+            break;
+
+        case DM_CH4_HOLDING:
+            if (ch4 >= DM_CH4_HOLD_THRES)
+            {
+                ch4_state = DM_CH4_IDLE;
+                ch4_hold_ms = 0;
+            }
+            else
+            {
+                ch4_hold_ms += DM_CTRL_PERIOD_MS;
+                if (ch4_hold_ms >= DM_CH4_HOLD_MS)
+                {
+                    triggered = 1;
+                    ch4_state = DM_CH4_WAIT_RELEASE;
+                }
+            }
+            break;
+
+        case DM_CH4_WAIT_RELEASE:
+            if (ch4 > DM_CH4_RELEASE_THRES)
+            {
+                ch4_state = DM_CH4_IDLE;
+                ch4_hold_ms = 0;
+            }
+            break;
+
+        default:
+            ch4_state = DM_CH4_IDLE;
+            ch4_hold_ms = 0;
+            break;
+    }
+
+    return triggered;
+}
+
+/* 根据右摇杆上下 (rc.ch[1]) 增量调整 Pitch 偏移角（限幅 ±10°），返回当前 Pitch 速度前馈 */
+static fp32 dm_update_pitch_offset(const RC_ctrl_t *rc)
+{
+    int16_t raw = rc->rc.ch[GIMBAL_PITCH_CHANNEL];
+    fp32 pitch_vel = 0.0f;
+
+    if (raw > DM_PITCH_RC_DEADZONE || raw < -DM_PITCH_RC_DEADZONE)
+    {
+        pitch_vel = DM_PITCH_DIR * ((fp32)raw / 660.0f) * DM_PITCH_MAX_VEL;
+        dm_pitch_offset = dm_clamp(dm_pitch_offset + pitch_vel * DM_CTRL_DT,
+                                   -DM_PITCH_LIMIT_RAD, DM_PITCH_LIMIT_RAD);
+        if ((dm_pitch_offset >= DM_PITCH_LIMIT_RAD && pitch_vel > 0.0f) ||
+            (dm_pitch_offset <= -DM_PITCH_LIMIT_RAD && pitch_vel < 0.0f))
+        {
+            pitch_vel = 0.0f;
+        }
+    }
+
+    return pitch_vel;
+}
+
+/* 下降态平滑将 Pitch 偏移角拉回 0°（保持水平，防止切回下降态时突变甩头） */
+static fp32 dm_ramp_pitch_to_zero(void)
+{
+    fp32 step = DM_PITCH_MAX_VEL * DM_CTRL_DT;
+    fp32 pitch_vel = 0.0f;
+
+    if (dm_pitch_offset > step)
+    {
+        dm_pitch_offset -= step;
+        pitch_vel = -DM_PITCH_MAX_VEL;
+    }
+    else if (dm_pitch_offset < -step)
+    {
+        dm_pitch_offset += step;
+        pitch_vel = DM_PITCH_MAX_VEL;
+    }
+    else
+    {
+        dm_pitch_offset = 0.0f;
+        pitch_vel = 0.0f;
+    }
+
+    return pitch_vel;
+}
+
+/* 下关节斜坡升降 + 上关节同拍反相跟踪并叠加 Pitch 偏移角 */
+static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_cmd)
+{
+    fp32 goal = dm_clamp(lift_goal, DM_4340_POS_MIN, DM_4340_POS_MAX);
+    fp32 step = DM_LIFT_VEL * DM_CTRL_DT;
+    fp32 lift_vel_cmd = 0.0f;
+
+    if (goal - *lift_pos_set > step)
+    {
+        *lift_pos_set += step;
+        lift_vel_cmd = DM_LIFT_VEL;
+    }
+    else if (goal - *lift_pos_set < -step)
+    {
+        *lift_pos_set -= step;
+        lift_vel_cmd = -DM_LIFT_VEL;
+    }
+    else
+    {
+        *lift_pos_set = goal;
+        lift_vel_cmd = 0.0f;
+    }
+
+    fp32 upper_pos_cmd = dm_clamp(-dm_motor_4340.para.pos + dm_pitch_offset, DM_4310_POS_MIN, DM_4310_POS_MAX);
+    fp32 upper_vel_cmd = -dm_motor_4340.para.vel + pitch_vel_cmd;
+
+    mit_ctrl(&hcan2, dm_motor_4340.id, *lift_pos_set, lift_vel_cmd,  DM_4340_KP, DM_4340_KD, DM_4340_TFF);
+    mit_ctrl(&hcan2, dm_motor_4310.id, upper_pos_cmd, upper_vel_cmd, DM_4310_KP, DM_4310_KD, DM_4310_TFF);
+}
+
 void DM_Motor_Task(void const * argument)
 {
-	
-	dm_motor_4310.id = 1;          // ������λ������� CAN_ID
-	dm_motor_4310.ctrl.mode = 1;   // 0:MIT  1:λ���ٶ�  2:�ٶ�
+    fp32 lift_pos_set  = 0.0f;
+    fp32 upper_pos_set = 0.0f;
+    uint32_t sync_timer_ms = 0;
 
-	dm_motor_4340.id = 2;
-	dm_motor_4340.ctrl.mode = 1;
-	osDelay(300);
-	pm_GimbalRCPoint = get_remote_control_point();
-//	dm4310_enable(&hcan2, &dm_motor_4340);
-//	
-//	pos_speed_ctrl(&hcan2, 2, -1.0f, 0.5);
-//	osDelay(500);
-	dm4310_enable(&hcan2, &dm_motor_4310);
-	osDelay(10);
-	dm4310_enable(&hcan2, &dm_motor_4340);
-	for(;;)
-	{
-		
-//		dm4310_disable(&hcan2, &dm_motor_4340);
-//		pos_speed_ctrl(&hcan2, 2, -1.0f, 0.5);
-		if(pm_GimbalRCPoint->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
-		{
-			dm4310_disable(&hcan2, &dm_motor_4310);
-			osDelay(10);
-			dm4310_disable(&hcan2, &dm_motor_4340);
-			continue;
-		}
-		
-		theta = rad_format(dm_motor_4310.para.pos + dm_motor_4340.para.pos);
-		
-		
-		
-		mit_ctrl(&hcan2, 2, -PI/2, 0.0f, 15.0f, 2.0f, -0.4f);
-		osDelay(10);
-		mit_ctrl(&hcan2, 1, PI/2, 0.0f, 15.0f, 2.0f, 0.0f);
-		
-		
-		osDelay(10);
-	}
-	
+    dm_motor_4310.id = 1;           // 上关节 4310: CAN_ID = 1, MST_ID = 0x11
+    dm_motor_4310.ctrl.mode = 0;    // 0: MIT 模式
+
+    dm_motor_4340.id = 2;           // 下关节 4340: CAN_ID = 2, MST_ID = 0x12
+    dm_motor_4340.ctrl.mode = 0;    // 0: MIT 模式
+
+    osDelay(500);
+    pm_GimbalRCPoint = get_remote_control_point();
+
+    /* 上电先发失能帧获取初始绝对位置反馈，避免首帧猛甩 */
+    dm4310_disable(&hcan2, &dm_motor_4310);
+    dm4310_disable(&hcan2, &dm_motor_4340);
+    dm_lift_state = DM_STATE_DISABLED;
+    osDelay(20);
+
+    for (;;)
+    {
+        pm_GimbalRCPoint = get_remote_control_point();
+
+        /* 最高优先级安全仲裁：遥控器下电、断联或数据异常 -> 强制回到失能态 */
+        if (dm_is_safe_stop(pm_GimbalRCPoint))
+        {
+            dm_lift_state = DM_STATE_DISABLED;
+        }
+
+        switch (dm_lift_state)
+        {
+            case DM_STATE_DISABLED:
+                ch4_state = DM_CH4_IDLE;
+                ch4_hold_ms = 0;
+                dm_pitch_offset = 0.0f;
+
+                if (dm_is_safe_stop(pm_GimbalRCPoint))
+                {
+                    /* 持续失能并同步当前位置反馈 */
+                    dm4310_disable(&hcan2, &dm_motor_4310);
+                    dm4310_disable(&hcan2, &dm_motor_4340);
+                    lift_pos_set  = dm_motor_4340.para.pos;
+                    upper_pos_set = dm_motor_4310.para.pos;
+                    sync_timer_ms = 0;
+                }
+                else
+                {
+                    /* 退出急停：对齐当前角度并使能，进入上关节初始同步阶段 */
+                    lift_pos_set  = dm_clamp(dm_motor_4340.para.pos, DM_4340_POS_MIN, DM_4340_POS_MAX);
+                    upper_pos_set = dm_clamp(dm_motor_4310.para.pos, DM_4310_POS_MIN, DM_4310_POS_MAX);
+                    sync_timer_ms = 0;
+
+                    dm4310_enable(&hcan2, &dm_motor_4310);
+                    dm4310_enable(&hcan2, &dm_motor_4340);
+                    dm_lift_state = DM_STATE_SYNC_UPPER;
+                }
+                break;
+
+            case DM_STATE_SYNC_UPPER:
+            {
+                /* 阶段 1：下关节 4340 保持不动，先把上关节 4310 缓慢同步到 -pos_4340（水平） */
+                fp32 upper_target = dm_clamp(-dm_motor_4340.para.pos, DM_4310_POS_MIN, DM_4310_POS_MAX);
+                fp32 step = DM_SYNC_VEL * DM_CTRL_DT;
+                fp32 upper_vel_cmd = 0.0f;
+
+                if (upper_target - upper_pos_set > step)
+                {
+                    upper_pos_set += step;
+                    upper_vel_cmd = DM_SYNC_VEL;
+                }
+                else if (upper_target - upper_pos_set < -step)
+                {
+                    upper_pos_set -= step;
+                    upper_vel_cmd = -DM_SYNC_VEL;
+                }
+                else
+                {
+                    upper_pos_set = upper_target;
+                    upper_vel_cmd = 0.0f;
+                }
+
+                mit_ctrl(&hcan2, dm_motor_4340.id, lift_pos_set,  0.0f,          DM_4340_KP, DM_4340_KD, DM_4340_TFF);
+                mit_ctrl(&hcan2, dm_motor_4310.id, upper_pos_set, upper_vel_cmd, DM_4310_KP, DM_4310_KD, DM_4310_TFF);
+
+                sync_timer_ms += DM_CTRL_PERIOD_MS;
+                if ((fabsf(upper_target - upper_pos_set) < 0.01f
+                     && fabsf(upper_target - dm_motor_4310.para.pos) < DM_SYNC_ALIGN_ERR)
+                    || sync_timer_ms >= DM_SYNC_TIMEOUT_MS)
+                {
+                    /* 对齐完成，默认进入抬升位置（云台在上，-PI/2） */
+                    lift_pos_set = dm_clamp(dm_motor_4340.para.pos, DM_4340_POS_MIN, DM_4340_POS_MAX);
+                    dm_lift_state = DM_STATE_UP;
+                }
+                break;
+            }
+
+            case DM_STATE_DOWN:
+            {
+                /* 下降位置：缓慢同步回到 0 位，且 Pitch 平滑归零并锁定在 0°（不响应摇杆） */
+                fp32 pitch_vel = dm_ramp_pitch_to_zero();
+                dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel);
+                if (dm_check_ch4_toggle(pm_GimbalRCPoint))
+                {
+                    dm_lift_state = DM_STATE_UP;
+                }
+                break;
+            }
+
+            case DM_STATE_UP:
+            {
+                /* 抬升位置：缓慢同步抬升到 -PI/2 并支持右摇杆 ±20° Pitch 调节 */
+                fp32 pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                dm_sync_move_to(DM_LIFT_POS_UP, &lift_pos_set, pitch_vel);
+                if (dm_check_ch4_toggle(pm_GimbalRCPoint))
+                {
+                    dm_lift_state = DM_STATE_DOWN;
+                }
+                break;
+            }
+
+            default:
+                dm_lift_state = DM_STATE_DISABLED;
+                break;
+        }
+
+        theta = rad_format(dm_motor_4310.para.pos + dm_motor_4340.para.pos);
+        osDelay(DM_CTRL_PERIOD_MS);
+    }
 }

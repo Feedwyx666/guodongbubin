@@ -248,6 +248,10 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 		
 		tx[2] = ff_rpm;
 		tx[3] = pos_out;
+		tx[4] = gimbal_control_loop_point->gimbal_ins_angle_point[1] * (180.0f / PI); // 底盘 Pitch (deg)
+		tx[5] = gimbal_control_loop_point->gimbal_ins_angle_point[2] * (180.0f / PI); // 底盘 Roll  (deg)
+		tx[6] = gimbal_control_loop_point->gimbal_ins_angle_point[0] * (180.0f / PI); // 底盘 Yaw   (deg)
+		tx[7] = gimbal_control_loop_point->yaw_relatively_angle * (180.0f / PI);      // 电机相对角 (deg)
 		
 		
 		
@@ -278,6 +282,15 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 	fp32 raw_cur = PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
 							gimbal_control_loop_point->gimbal_motor[0].speed_rpm,
 							gimbal_control_loop_point->gimbal_motor[0].speed_set);
+
+	// 纯开环动摩擦力前馈（只依赖 ff_rpm，不走反馈环，避免激发 35Hz 啸叫）：
+	// 抵消同步带/滑环动摩擦，压掉小陀螺期间位置环稳态拖尾
+	fp32 ff_motor_rpm = YAW_ECD_DIR_SIGN * ff_rpm;
+	fp32 fric_ff = 0.0f;
+	if (ff_motor_rpm > 15.0f)       fric_ff =  2700.0f;
+	else if (ff_motor_rpm < -15.0f) fric_ff = -2700.0f;
+	else                            fric_ff = (2700.0f / 15.0f) * ff_motor_rpm;
+	raw_cur += fric_ff;
 
 	// 35Hz 二阶陷波滤波器 (fs=1000Hz, f0=35Hz, Q=1.5)：精准挖掉同步带 28~44Hz 爆振发声，不掉低频刚度
 	const fp32 b0 =  0.93221456f;

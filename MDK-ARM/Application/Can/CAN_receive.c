@@ -3,7 +3,7 @@
   * @file       can_receive.c/h
   * @brief      there is CAN interrupt function  to receive motor data,
   *             and CAN send function to send motor current to control motor.
-  *             ÕâÀïÊÇCANÖĞ¶Ï½ÓÊÕº¯Êı£¬½ÓÊÕµç»úÊı¾İ,CAN·¢ËÍº¯Êı·¢ËÍµç»úµçÁ÷¿ØÖÆµç»ú.
+  *             è¿™é‡Œæ˜¯CANä¸­æ–­æ¥æ”¶å‡½æ•°ï¼Œæ¥æ”¶ç”µæœºæ•°æ®,CANå‘é€å‡½æ•°å‘é€ç”µæœºç”µæµæ§åˆ¶ç”µæœº.
   * @note       
   * @history
   *  Version    Date            Author          Modification
@@ -39,8 +39,8 @@ extern CAN_HandleTypeDef hcan2;
 /*
 motor data,  0:chassis motor1 3508;1:chassis motor3 3508;2:chassis motor3 3508;3:chassis motor4 3508;
 4:yaw gimbal motor 6020;5:pitch gimbal motor 6020;6:trigger motor 2006;
-µç»úÊı¾İ, 0:µ×ÅÌµç»ú1 3508µç»ú,  1:µ×ÅÌµç»ú2 3508µç»ú,2:µ×ÅÌµç»ú3 3508µç»ú,3:µ×ÅÌµç»ú4 3508µç»ú;
-4:yawÔÆÌ¨µç»ú 6020µç»ú; 5:pitchÔÆÌ¨µç»ú 6020µç»ú; 6:²¦µ¯µç»ú 2006µç»ú*/
+ç”µæœºæ•°æ®, 0:åº•ç›˜ç”µæœº1 3508ç”µæœº,  1:åº•ç›˜ç”µæœº2 3508ç”µæœº,2:åº•ç›˜ç”µæœº3 3508ç”µæœº,3:åº•ç›˜ç”µæœº4 3508ç”µæœº;
+4:yawäº‘å°ç”µæœº 6020ç”µæœº; 5:pitchäº‘å°ç”µæœº 6020ç”µæœº; 6:æ‹¨å¼¹ç”µæœº 2006ç”µæœº*/
 motor_measure_t motor_chassis[8];
 motor_measure_t motor_gimbal[8];
 
@@ -52,6 +52,8 @@ static CAN_TxHeaderTypeDef  chassis_tx_message;
 static uint8_t              chassis_can_send_data[8];
 static CAN_TxHeaderTypeDef  shoot_tx_message;
 static uint8_t              shoot_can_send_data[8];
+static CAN_TxHeaderTypeDef  trigger_tx_message;
+static uint8_t              trigger_can_send_data[8];
 
 	
 //uint32_t t;
@@ -62,8 +64,8 @@ static uint8_t              shoot_can_send_data[8];
   * @retval         none
   */
 /**
-  * @brief          hal¿âCAN»Øµ÷º¯Êı,½ÓÊÕµç»úÊı¾İ
-  * @param[in]      hcan:CAN¾ä±úÖ¸Õë
+  * @brief          halåº“CANå›è°ƒå‡½æ•°,æ¥æ”¶ç”µæœºæ•°æ®
+  * @param[in]      hcan:CANå¥æŸ„æŒ‡é’ˆ
   * @retval         none
   */
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
@@ -74,7 +76,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 //	t++;
 //	if(t>=20000)
 //		t = 0;
-   //can1 ½ÓÊÕ
+   //can1 æ¥æ”¶
 	if(hcan->Instance == hcan1.Instance)
 	{
 		if(HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rx_header,rx_data) == HAL_OK)
@@ -104,7 +106,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 			}
 		}
 	}
-	//can2½ÓÊÕ
+	//can2æ¥æ”¶
 	else if(hcan->Instance == hcan2.Instance)
 	{
 
@@ -133,10 +135,10 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 				case CAN_FRIC_RIGHT:
 					get_motor_measure(&motor_gimbal[4], rx_data);
 					break;
-				case 0x12:  // 4340 µÄ MST_ID
+				case 0x12:  // 4340 çš„ MST_ID
 						dm4310_fbdata(&dm_motor_4340, rx_data);
 					break;
-				case 0x11:  // 4310 µÄ MST_ID
+				case 0x11:  // 4310 çš„ MST_ID
 						dm4310_fbdata(&dm_motor_4310, rx_data);
 					break;
 				default:
@@ -158,11 +160,11 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
   * @retval         none
   */
 /**
-  * @brief          ·¢ËÍµç»ú¿ØÖÆµçÁ÷(0x205,0x206,0x207,0x208)
-  * @param[in]      motor1: (0x205) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor2: (0x206) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor3: (0x207) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor4: (0x208) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
+  * @brief          å‘é€ç”µæœºæ§åˆ¶ç”µæµ(0x205,0x206,0x207,0x208)
+  * @param[in]      motor1: (0x205) 6020ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor2: (0x206) 6020ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor3: (0x207) 6020ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor4: (0x208) 6020ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
   * @retval         none
   */
 void CAN_cmd_chassis_steer(int16_t motor1, int16_t motor2, int16_t motor3, int16_t motor4)
@@ -184,9 +186,9 @@ void CAN_cmd_chassis_steer(int16_t motor1, int16_t motor2, int16_t motor3, int16
 }
 
 /**
-  * @brief          ·¢ËÍµç»ú¿ØÖÆµçÁ÷(0x205,0x206,0x207,0x208)
-  * @param[in]      motor1: (0x205) 2006µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor2: (0x206) 6020µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
+  * @brief          å‘é€ç”µæœºæ§åˆ¶ç”µæµ(0x205,0x206,0x207,0x208)
+  * @param[in]      motor1: (0x205) 2006ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor2: (0x206) 6020ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
   * @retval         none
   */
 void CAN_cmd_gimbal(int16_t motor1, int16_t motor2)
@@ -208,10 +210,10 @@ void CAN_cmd_gimbal(int16_t motor1, int16_t motor2)
 }
 
 /**
-  * @brief          ·¢ËÍµç»ú¿ØÖÆµçÁ÷(0x204,0x202,0x203)
-  * @param[in]      motor1: (0x205) triggerfricµç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor2: (0x206) fricµç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
-  * @param[in]      motor3: (0x207) fricµç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-30000,30000]
+  * @brief          å‘é€ç”µæœºæ§åˆ¶ç”µæµ(0x204,0x202,0x203)
+  * @param[in]      motor1: (0x205) triggerfricç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor2: (0x206) fricç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
+  * @param[in]      motor3: (0x207) fricç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-30000,30000]
   * @retval         none
   */
 void CAN_cmd_shoot(int16_t motor1, int16_t motor2, int16_t motor3)
@@ -229,7 +231,35 @@ void CAN_cmd_shoot(int16_t motor1, int16_t motor2, int16_t motor3)
     shoot_can_send_data[5] = motor3;
     shoot_can_send_data[6] = 0;
     shoot_can_send_data[7] = 0;
+    taskENTER_CRITICAL();
     HAL_CAN_AddTxMessage(&SHOOT_CAN, &shoot_tx_message, shoot_can_send_data, &send_mail_box);
+    taskEXIT_CRITICAL();
+}
+
+/**
+  * @brief          å‘é€æ‹¨å¼¹ç”µæœºæ§åˆ¶ç”µæµ (CAN1 0x1FF, ID 6 -> å­—èŠ‚ [2..3])
+  * @param[in]      trigger_cur: æ‹¨å¼¹ç”µæœºæ§åˆ¶ç”µæµ (2006: [-10000,10000], 3508: [-16384,16384])
+  * @retval         none
+  */
+void CAN_cmd_trigger(int16_t trigger_cur)
+{
+    uint32_t send_mail_box;
+    trigger_tx_message.StdId = CAN_TRIGGER_ALL_ID;
+    trigger_tx_message.IDE = CAN_ID_STD;
+    trigger_tx_message.RTR = CAN_RTR_DATA;
+    trigger_tx_message.DLC = 0x08;
+    trigger_can_send_data[0] = 0;
+    trigger_can_send_data[1] = 0;
+    trigger_can_send_data[2] = (trigger_cur >> 8);
+    trigger_can_send_data[3] = trigger_cur;
+    trigger_can_send_data[4] = 0;
+    trigger_can_send_data[5] = 0;
+    trigger_can_send_data[6] = 0;
+    trigger_can_send_data[7] = 0;
+
+    taskENTER_CRITICAL();
+    HAL_CAN_AddTxMessage(&TRIGGER_CAN, &trigger_tx_message, trigger_can_send_data, &send_mail_box);
+    taskEXIT_CRITICAL();
 }
 
 /**
@@ -238,7 +268,7 @@ void CAN_cmd_shoot(int16_t motor1, int16_t motor2, int16_t motor3)
   * @retval         none
   */
 /**
-  * @brief          ·¢ËÍIDÎª0x700µÄCAN°ü,Ëü»áÉèÖÃ3508µç»ú½øÈë¿ìËÙÉèÖÃID
+  * @brief          å‘é€IDä¸º0x700çš„CANåŒ…,å®ƒä¼šè®¾ç½®3508ç”µæœºè¿›å…¥å¿«é€Ÿè®¾ç½®ID
   * @param[in]      none
   * @retval         none
   */
@@ -271,11 +301,11 @@ void CAN_cmd_chassis_reset_ID(void)
   * @retval         none
   */
 /**
-  * @brief          ·¢ËÍµç»ú¿ØÖÆµçÁ÷(0x201,0x202,0x203,0x204)
-  * @param[in]      motor1: (0x201) 3508µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-16384,16384]
-  * @param[in]      motor2: (0x202) 3508µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-16384,16384]
-  * @param[in]      motor3: (0x203) 3508µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-16384,16384]
-  * @param[in]      motor4: (0x204) 3508µç»ú¿ØÖÆµçÁ÷, ·¶Î§ [-16384,16384]
+  * @brief          å‘é€ç”µæœºæ§åˆ¶ç”µæµ(0x201,0x202,0x203,0x204)
+  * @param[in]      motor1: (0x201) 3508ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-16384,16384]
+  * @param[in]      motor2: (0x202) 3508ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-16384,16384]
+  * @param[in]      motor3: (0x203) 3508ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-16384,16384]
+  * @param[in]      motor4: (0x204) 3508ç”µæœºæ§åˆ¶ç”µæµ, èŒƒå›´ [-16384,16384]
   * @retval         none
   */
 void CAN_cmd_shoot_motor(int16_t motor1, int16_t motor2, int16_t motor3, int16_t motor4)
@@ -303,9 +333,9 @@ void CAN_cmd_shoot_motor(int16_t motor1, int16_t motor2, int16_t motor3, int16_t
   * @retval         motor data point
   */
 /**
-  * @brief          ·µ»Øµ×ÅÌ6020µç»úµÄÊı¾İÖ¸Õë
+  * @brief          è¿”å›åº•ç›˜6020ç”µæœºçš„æ•°æ®æŒ‡é’ˆ
   * @param[in]      none
-  * @retval         µç»úÊı¾İÖ¸Õë
+  * @retval         ç”µæœºæ•°æ®æŒ‡é’ˆ
   */
 const motor_measure_t *get_chassis_steer_measure_point(uint8_t i)
 {
@@ -319,9 +349,9 @@ const motor_measure_t *get_chassis_steer_measure_point(uint8_t i)
   * @retval         motor data point
   */
 /**
-  * @brief          ·µ»Øµ×ÅÌµç»ú 3508µç»úÊı¾İÖ¸Õë
-  * @param[in]      i: µç»ú±àºÅ,·¶Î§[0,3]
-  * @retval         µç»úÊı¾İÖ¸Õë
+  * @brief          è¿”å›åº•ç›˜ç”µæœº 3508ç”µæœºæ•°æ®æŒ‡é’ˆ
+  * @param[in]      i: ç”µæœºç¼–å·,èŒƒå›´[0,3]
+  * @retval         ç”µæœºæ•°æ®æŒ‡é’ˆ
   */
 const motor_measure_t *get_chassis_motor_measure_point(uint8_t i)
 {
@@ -335,9 +365,9 @@ const motor_measure_t *get_chassis_motor_measure_point(uint8_t i)
   * @retval         motor data point
   */
 /**
-  * @brief          ·µ»ØÔÆÌ¨6020µç»úµÄÊı¾İÖ¸Õë
+  * @brief          è¿”å›äº‘å°6020ç”µæœºçš„æ•°æ®æŒ‡é’ˆ
   * @param[in]      none
-  * @retval         µç»úÊı¾İÖ¸Õë
+  * @retval         ç”µæœºæ•°æ®æŒ‡é’ˆ
   */
 const motor_measure_t *get_gimbal_motor_measure_point(uint8_t i)
 {
@@ -345,13 +375,22 @@ const motor_measure_t *get_gimbal_motor_measure_point(uint8_t i)
 }
 
 /**
-  * @brief          i=0Ê±£¬trigger£»i=1Ê±£¬fric_left£»i=2Ê±£¬fric_right
+  * @brief          i=0æ—¶ï¼Œtriggerï¼›i=1æ—¶ï¼Œfric_leftï¼›i=2æ—¶ï¼Œfric_right
   * @param[in]      none
-  * @retval         µç»úÊı¾İÖ¸Õë
+  * @retval         ç”µæœºæ•°æ®æŒ‡é’ˆ
   */
 const motor_measure_t *get_shoot_motor_measure_point(uint8_t i)
 {
     return &motor_gimbal[i+2];
+}
+
+/**
+  * @brief          è¿”å›æ‹¨å¼¹ç”µæœºæ•°æ®æŒ‡é’ˆ (CAN1 ID 6, åé¦ˆ StdId 0x206)
+  * @retval         ç”µæœºæ•°æ®æŒ‡é’ˆ
+  */
+const motor_measure_t *get_trigger_motor_measure_point(void)
+{
+    return &motor_gimbal[1];
 }
 
 
