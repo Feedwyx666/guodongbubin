@@ -6,6 +6,9 @@
 #include "user_lib.h"
 #include "Motor.h"
 #include "remote_control.h"
+
+#include "vofa.h"
+
 gimbal_para_t gimbal_para;
 
 //const fp32 *get_INS_angle_point(void);
@@ -18,7 +21,7 @@ static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point);
 static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point);
 static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point);
 static void gimbal_disable(gimbal_para_t *gimbal_disable_point);
-
+fp32 tx[10];
 void Gimbal_Task(void const * argument)
 {
 //	gimbal_para.gimbal_remote_point = get_remote_control_point();
@@ -29,20 +32,26 @@ void Gimbal_Task(void const * argument)
 	for(;;)
 	{
 		gimbal_feed_back(&gimbal_para);
+//		fp32 tx[10];
+		tx[0] = gimbal_para.gimbal_motor->speed_set;
+		tx[1] = gimbal_para.gimbal_motor->gimbal_motor_point->speed_rpm;
+		
+		vofa_transmit(tx);
+		
 		if(get_chassis_mode() == CHASSIS_NO_MOVE)
 		{
 			gimbal_disable(&gimbal_para);
 			CAN_cmd_gimbal(0, 0);
-			osDelay(10);
+			osDelay(1);
 			continue;
 		}
 		gimbal_set_control(&gimbal_para);
 		gimbal_control_loop(&gimbal_para);
 		
-//		CAN_cmd_gimbal(	gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].give_current,
-//						gimbal_para.gimbal_motor[1].give_current
-//						);
-				CAN_cmd_gimbal(30000,0);
+		CAN_cmd_gimbal(	gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].give_current,
+						gimbal_para.gimbal_motor[1].give_current
+						);
+//				CAN_cmd_gimbal(30000,0);
 		
 		osDelay(1);
 	}
@@ -84,25 +93,25 @@ static void gimbal_init(gimbal_para_t *gimbal_init_point)
 
 
 
-#define RC_DEADZONE         10.0f    // Ò¡¸ËËÀÇø
-#define RC_MAX_VALUE        660.0f   // DJI Ò£¿ØÆ÷µ¥ÖáÁ¿³Ì
-#define YAW_EXPO_ALPHA      0.3f     // Á¢·½ÇúÏßÈ¨ÖØ [0~1]£¬Ô½´óÎ¢µ÷Ô½Ï¸Äå
-#define YAW_MAX_OMEGA       10.0f     // Âú¸Ë×î´ó½ÇËÙ¶È (rad/s)£¬Ô¼ 258¡ã/s
-#define YAW_LPF_DT          0.001f   // ÈÎÎñÖÜÆÚ (s)£¬1ms Ìî 0.001f£»10ms Ìî 0.01f
-#define YAW_LPF_TAU         0.015f   // µÍÍ¨Ê±¼ä³£Êý (s)£¬ÍÆ¼ö 0.010 ~ 0.020f
+#define RC_DEADZONE         10.0f    // æ‘‡æ†æ­»åŒº
+#define RC_MAX_VALUE        660.0f   // DJI é¥æŽ§å™¨å•è½´é‡ç¨‹
+#define YAW_EXPO_ALPHA      1.0f     // ç«‹æ–¹æ›²çº¿æƒé‡ [0~1]ï¼Œè¶Šå¤§å¾®è°ƒè¶Šç»†è…»
+#define YAW_MAX_OMEGA       10.0f     // æ»¡æ†æœ€å¤§è§’é€Ÿåº¦ (rad/s)ï¼Œçº¦ 258Â°/s
+#define YAW_LPF_DT          0.001f   // ä»»åŠ¡å‘¨æœŸ (s)ï¼Œ1ms å¡« 0.001fï¼›10ms å¡« 0.01f
+#define YAW_LPF_TAU         0.015f   // ä½Žé€šæ—¶é—´å¸¸æ•° (s)ï¼ŒæŽ¨è 0.010 ~ 0.020f
 
 /**
- * @brief  Ò¡¸ËÔ­Ê¼Öµ -> ÎÞ·ìËÀÇø -> Á¢·½ÇúÏß -> Ò»½×µÍÍ¨ÂË²¨
- * @param  rc_raw      Ò£¿ØÆ÷Í¨µÀÔ­Ê¼Öµ (-660 ~ +660)
- * @param  last_omega  ±£´æÂË²¨×´Ì¬µÄ±äÁ¿Ö¸Õë£¨·ÅÔÚ½á¹¹ÌåÀï£¬ÏÂµçÊ±ÇåÁã£©
- * @retval Æ½»¬ºóµÄÄ¿±ê½ÇËÙ¶È (rad/s)
+ * @brief  æ‘‡æ†åŽŸå§‹å€¼ -> æ— ç¼æ­»åŒº -> ç«‹æ–¹æ›²çº¿ -> ä¸€é˜¶ä½Žé€šæ»¤æ³¢
+ * @param  rc_raw      é¥æŽ§å™¨é€šé“åŽŸå§‹å€¼ (-660 ~ +660)
+ * @param  last_omega  ä¿å­˜æ»¤æ³¢çŠ¶æ€çš„å˜é‡æŒ‡é’ˆï¼ˆæ”¾åœ¨ç»“æž„ä½“é‡Œï¼Œä¸‹ç”µæ—¶æ¸…é›¶ï¼‰
+ * @retval å¹³æ»‘åŽçš„ç›®æ ‡è§’é€Ÿåº¦ (rad/s)
  */
 fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega)
 {
     fp32 x = (fp32)rc_raw;
     fp32 u = 0.0f;
 	
-    // 1. ÎÞ·ìËÀÇøÓ³Éä
+    // 1. æ— ç¼æ­»åŒºæ˜ å°„
     if (x > RC_DEADZONE)
         u = (x - RC_DEADZONE) / (RC_MAX_VALUE - RC_DEADZONE);
     else if (x < -RC_DEADZONE)
@@ -113,37 +122,37 @@ fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega)
     if (u >  1.0f) u =  1.0f;
     if (u < -1.0f) u = -1.0f;
 
-    // 2. Á¢·½ÊÖ¸ÐÇúÏß
+    // 2. ç«‹æ–¹æ‰‹æ„Ÿæ›²çº¿
     fp32 y = (1.0f - YAW_EXPO_ALPHA) * u + YAW_EXPO_ALPHA * u * u * u;
     fp32 omega_raw = y * YAW_MAX_OMEGA;
 
-    // 3. Ò»½×µÍÍ¨ÂË²¨
+    // 3. ä¸€é˜¶ä½Žé€šæ»¤æ³¢
     fp32 beta = YAW_LPF_DT / (YAW_LPF_TAU + YAW_LPF_DT);
     *last_omega += beta * (omega_raw - *last_omega);
 
-    // 4. ËÉÊÖ½ØÎ²¹éÁã£¨·ÀÖ¹¸¡µãÎÞÏÞË¥¼õÔì³É¼«ÂýÆ¯ÒÆ£©
+    // 4. æ¾æ‰‹æˆªå°¾å½’é›¶ï¼ˆé˜²æ­¢æµ®ç‚¹æ— é™è¡°å‡é€ æˆæžæ…¢æ¼‚ç§»ï¼‰
     if (u == 0.0f && *last_omega > -0.001f && *last_omega < 0.001f)
         *last_omega = 0.0f;
 
     return *last_omega;
 }
 
-#define YAW_FRONT_ECD      7355     // ¸Ä³ÉÄãÇ¹¿Ú¶Ô×¼³µÍ·ÕýÇ°·½Ê±µÄÊµ¼Ê ecd Öµ
-#define YAW_ECD_DIR_SIGN   1.0f     // Ë³Ê±Õë×ªÔÆÌ¨ ecd ¼õÐ¡Ìî 1.0f£¬Ôö´óÌî -1.0f
+#define YAW_FRONT_ECD      194     // æ”¹æˆä½ æžªå£å¯¹å‡†è½¦å¤´æ­£å‰æ–¹æ—¶çš„å®žé™… ecd å€¼
+#define YAW_ECD_DIR_SIGN   1.0f     // é¡ºæ—¶é’ˆè½¬äº‘å° ecd å‡å°å¡« 1.0fï¼Œå¢žå¤§å¡« -1.0f
 #define ECD_TO_RAD         (2.0f * PI / 8192.0f)
 
 static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point)
 {
 	
 //	fp32 chassis_yaw  = INS_Angle[0];   // rad
-//	fp32 chassis_gyro = INS_Gyro[2];    // rad/s (À´×Ô get_gyro_data_point())get_accel_data_point
+//	fp32 chassis_gyro = INS_Gyro[2];    // rad/s (æ¥è‡ª get_gyro_data_point())get_accel_data_point
 
-// 2. ËãÔÆÌ¨Ïà¶Ôµ×ÅÌ½Ç¶È (rad, [-PI, PI])
+// 2. ç®—äº‘å°ç›¸å¯¹åº•ç›˜è§’åº¦ (rad, [-PI, PI])
 	uint16_t now_ecd = gimbal_feed_back_point->gimbal_motor[0].gimbal_motor_point->ecd;
 	fp32 yaw_rel = rad_format((fp32)((int32_t)now_ecd - YAW_FRONT_ECD) * ECD_TO_RAD);
 	gimbal_feed_back_point->yaw_relatively_angle = yaw_rel;
 	
-// 3. ºÏ³ÉÔÆÌ¨ÊÀ½çÏµµ±Ç°½Ç¶È (rad, [-PI, PI])
+// 3. åˆæˆäº‘å°ä¸–ç•Œç³»å½“å‰è§’åº¦ (rad, [-PI, PI])
 	fp32 yaw_world_now = rad_format(gimbal_feed_back_point->gimbal_ins_angle_point[0] + YAW_ECD_DIR_SIGN * yaw_rel);
 	gimbal_feed_back_point->yaw_angle_ins = yaw_world_now;
 	
@@ -163,9 +172,9 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point)
 
 	if(mode == CHASSIS_HEADLESS || mode == CHASSIS_NORMAL || mode == CHASSIS_RECENTER)
 	{
-		// ÎÞÍ· / ÆÕÍ¨ / »ØÖÐÄ£Ê½Í³Ò»£º
-		//   ÔÆÌ¨ yaw Ëø¶¨ÔÚ IMU ¾ø¶Ô½Ç¶È£¨ÊÀ½çÏµ£©£¬ÓÒÒ¡¸Ëµþ¼ÓÔöÁ¿
-		//   ÇÐÈë¸ÃÄ£Ê½Ê±ÏÈ¶ÔÆëµ±Ç°½Ç¶È£¬±ÜÃâÉè¶¨ÖµÍ»±äµ¼ÖÂË¦Í·
+		// æ— å¤´ / æ™®é€š / å›žä¸­æ¨¡å¼ç»Ÿä¸€ï¼š
+		//   äº‘å° yaw é”å®šåœ¨ IMU ç»å¯¹è§’åº¦ï¼ˆä¸–ç•Œç³»ï¼‰ï¼Œå³æ‘‡æ†å åŠ å¢žé‡
+		//   åˆ‡å…¥è¯¥æ¨¡å¼æ—¶å…ˆå¯¹é½å½“å‰è§’åº¦ï¼Œé¿å…è®¾å®šå€¼çªå˜å¯¼è‡´ç”©å¤´
 		if(gimbal_set_control_point->last_mode != mode)
 		{
 			gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
@@ -185,7 +194,7 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point)
 	}
 	else
 	{
-		// ¶ÏµçÄ£Ê½£ºÉè¶¨Öµ¸úËæµ±Ç°Öµ£¬ÖØÐÂÉÏµçÊ±²»»áÍ»È»Ë¦Í·
+		// æ–­ç”µæ¨¡å¼ï¼šè®¾å®šå€¼è·Ÿéšå½“å‰å€¼ï¼Œé‡æ–°ä¸Šç”µæ—¶ä¸ä¼šçªç„¶ç”©å¤´
 		gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
 		gimbal_set_control_point->yaw_omega_filt = 0.0f;
 		gimbal_set_control_point->yaw_omega_cmd  = 0.0f;
@@ -195,9 +204,12 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point)
 
 }
 
+
+
+
 static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point)
 {
-	// yaw Î»ÖÃ»·£ºËùÓÐ·Ç¶ÏµçÄ£Ê½Í³Ò»ÓÃ IMU ¾ø¶Ô½Ç¶È£¨ÊÀ½çÏµ£©
+	// yaw ä½ç½®çŽ¯ï¼šæ‰€æœ‰éžæ–­ç”µæ¨¡å¼ç»Ÿä¸€ç”¨ IMU ç»å¯¹è§’åº¦ï¼ˆä¸–ç•Œç³»ï¼‰
 	
 //		fp32 yaw_ins = gimbal_control_loop_point->yaw_angle_ins;
 //		while(yaw_ins - gimbal_control_loop_point->yaw_angle_set >  PI) yaw_ins -= 2.0f * PI;
@@ -205,40 +217,51 @@ static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point)
 //		gimbal_control_loop_point->yaw_angle_ins = yaw_ins;
 		
 		fp32 err = rad_format(gimbal_control_loop_point->yaw_angle_set - gimbal_control_loop_point->yaw_angle_ins);
-//		if (err > -0.002f && err < 0.002f) err = 0.0f;//Î¢Ð¡Îó²îËÀÇø
+//		if (err > -0.002f && err < 0.002f) err = 0.0f;//å¾®å°è¯¯å·®æ­»åŒº
 		
 		
 		if (err > 0.003f)       err -= 0.003f;
 		else if (err < -0.003f) err += 0.003f;
 		else                    err = 0.0f;
 		
+		// æŽ¨æ‘‡æ†æœŸé—´æˆ–å¤§è¯¯å·®æœŸé—´æ¸…é›¶ä½ç½®çŽ¯ç§¯åˆ†ï¼Œå½»åº•é˜²æ­¢è½¬åŠ¨è¿‡ç¨‹ç§¯åˆ†é¥±å’Œå¯¼è‡´æ¾æ‰‹å›žè½¬
+		if (gimbal_control_loop_point->yaw_omega_cmd != 0.0f || err > 0.08f || err < -0.08f)
+		{
+			gimbal_control_loop_point->gimbal_yaw_position_pid.Iout = 0.0f;
+		}
 		fp32 pos_out = PID_calc(&gimbal_control_loop_point->gimbal_yaw_position_pid, 0, err);
 		
 		
 		
 		static fp32 gyro_z_filt = 0.0f;
-gyro_z_filt += 0.4f * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyro_z_filt);
+gyro_z_filt += 0.6f * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyro_z_filt);
 		
-fp32 gyro_ff = (gyro_z_filt > 0.05f || gyro_z_filt < -0.05f) ? gyro_z_filt : 0.0f;//ÍÓÂÝÒÇÇ°À¡ËÀÇø
+fp32 gyro_ff = (gyro_z_filt > 0.05f || gyro_z_filt < -0.05f) ? gyro_z_filt : 0.0f;//é™€èžºä»ªå‰é¦ˆæ­»åŒº
 		
 fp32 ff_rpm = (0.9f * gimbal_control_loop_point->yaw_omega_cmd
-             - 0.9f * gyro_ff) * (60.0f / (2.0f * PI));
+             - 1.0f * gyro_ff) * (60.0f / (2.0f * PI));
 		
 //fp32 ff_rpm  = (1.2f * gimbal_control_loop_point->yaw_omega_cmd
 //              - 1.6f * gimbal_control_loop_point->gimbal_ins_gyro_point[2]) * (60.0f / (2.0f * PI));
 gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
     YAW_ECD_DIR_SIGN * (pos_out + ff_rpm);
+		
+		tx[2] = ff_rpm;
+		tx[3] = pos_out;
+		
+		
+		
 //		gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 //			PID_calc(&gimbal_control_loop_point->gimbal_yaw_position_pid, 0, err);
 	
 
-	// pitch Î»ÖÃ»·
+	// pitch ä½ç½®çŽ¯
 //	gimbal_control_loop_point->gimbal_motor[GIMBAL_PITCH_MOTOR].speed_set =
 //		PID_calc(&gimbal_control_loop_point->gimbal_pitch_position_pid,
 //					gimbal_control_loop_point->pitch_ecd_now,
 //					gimbal_control_loop_point->pitch_ecd_set);
 
-	// ËÙ¶È»·
+	// é€Ÿåº¦çŽ¯
 	
 //gimbal_control_loop_point->yaw_rpm_filt += 0.4f * ((fp32)gimbal_control_loop_point->gimbal_motor[0].speed_rpm - gimbal_control_loop_point->yaw_rpm_filt);
 //	
@@ -252,10 +275,36 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 //						gimbal_control_loop_point->gimbal_motor[i].speed_rpm,
 //						gimbal_control_loop_point->gimbal_motor[i].speed_set);
 //	}
-gimbal_control_loop_point->gimbal_motor[0].give_current =
-			PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
-						gimbal_control_loop_point->gimbal_motor[0].speed_rpm,
-						gimbal_control_loop_point->gimbal_motor[0].speed_set);
+	fp32 raw_cur = PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
+							gimbal_control_loop_point->gimbal_motor[0].speed_rpm,
+							gimbal_control_loop_point->gimbal_motor[0].speed_set);
+
+	// 35Hz äºŒé˜¶é™·æ³¢æ»¤æ³¢å™¨ (fs=1000Hz, f0=35Hz, Q=1.5)ï¼šç²¾å‡†æŒ–æŽ‰åŒæ­¥å¸¦ 28~44Hz çˆ†æŒ¯å‘å£°ï¼Œä¸æŽ‰ä½Žé¢‘åˆšåº¦
+	const fp32 b0 =  0.93221456f;
+	const fp32 b1 = -1.81952778f;
+	const fp32 b2 =  0.93221456f;
+	const fp32 a1 = -1.81952778f;
+	const fp32 a2 =  0.86442913f;
+
+	fp32 notch_cur = b0 * raw_cur
+				   + b1 * gimbal_control_loop_point->notch_x1
+				   + b2 * gimbal_control_loop_point->notch_x2
+				   - a1 * gimbal_control_loop_point->notch_y1
+				   - a2 * gimbal_control_loop_point->notch_y2;
+
+	gimbal_control_loop_point->notch_x2 = gimbal_control_loop_point->notch_x1;
+	gimbal_control_loop_point->notch_x1 = raw_cur;
+	gimbal_control_loop_point->notch_y2 = gimbal_control_loop_point->notch_y1;
+	gimbal_control_loop_point->notch_y1 = notch_cur;
+
+	// è¾“å‡ºç”µæµè½»åº¦ä¸€é˜¶ä½Žé€šæ»¤æ³¢ï¼ˆåˆ‡æŽ‰ 150~300Hz é«˜é¢‘å—¡é¸£ï¼‰
+	gimbal_control_loop_point->yaw_cur_filt += 0.55f * (notch_cur - gimbal_control_loop_point->yaw_cur_filt);
+	if (gimbal_control_loop_point->yaw_cur_filt >  GIMBAL_YAW_SPEED_MAX_OUT)
+		gimbal_control_loop_point->yaw_cur_filt =  GIMBAL_YAW_SPEED_MAX_OUT;
+	else if (gimbal_control_loop_point->yaw_cur_filt < -GIMBAL_YAW_SPEED_MAX_OUT)
+		gimbal_control_loop_point->yaw_cur_filt = -GIMBAL_YAW_SPEED_MAX_OUT;
+
+	gimbal_control_loop_point->gimbal_motor[0].give_current = (int16_t)gimbal_control_loop_point->yaw_cur_filt;
 }
 static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
 {
@@ -277,6 +326,11 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
 	gimbal_disable_point->yaw_angle_set = gimbal_disable_point->yaw_angle_ins;
 	gimbal_disable_point->last_mode = CHASSIS_NO_MOVE;
 	gimbal_disable_point->yaw_rpm_filt = 0.0f;
+	gimbal_disable_point->yaw_cur_filt = 0.0f;
+	gimbal_disable_point->notch_x1 = 0.0f;
+	gimbal_disable_point->notch_x2 = 0.0f;
+	gimbal_disable_point->notch_y1 = 0.0f;
+	gimbal_disable_point->notch_y2 = 0.0f;
 }
 
 const fp32 *get_gimbal_yaw_relative_angle_point(void)

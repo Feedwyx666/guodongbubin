@@ -149,7 +149,7 @@ static void chassis_set_speed(chassis_para_t *chassis_set_control_point)
 			break;
 		case CHASSIS_HEADLESS:
 			if(chassis_set_control_point->chassis_remote_point->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP)
-				chassis_set_control_point->spin = 200;
+				chassis_set_control_point->spin = 500;
 			else
 				chassis_set_control_point->spin = 0;
 			chassis_set_control_point->rc_ch[0] = chassis_set_control_point->chassis_remote_point->rc.ch[0];
