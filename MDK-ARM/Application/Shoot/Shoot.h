@@ -29,10 +29,10 @@
 
 /* 拨弹电机控制参数（CAN1 ID 6，对应反馈 0x206，发帧 0x1FF 字节 [2..3]） */
 #define TRIGGER_START_DELAY_MS  500u        // 摩擦轮启动后延时 0.5s 再开始拨弹
-#define TRIGGER_TARGET_RPM      3000.0f     // 拨弹电机目标转速 (rpm)，按实际射频与减速比调整
+#define TRIGGER_TARGET_RPM      1200.0f     // 拨弹电机目标转速 (rpm)，按实际射频与减速比调整
 #define TRIGGER_DIR             (-1.0f)     // 拨弹旋转方向（反向可改为 1.0f）
 
-#define TRIGGER_PID_KP          18.0f
+#define TRIGGER_PID_KP          8.0f
 #define TRIGGER_PID_KI          0.3f
 #define TRIGGER_PID_KD          0.0f
 #define TRIGGER_PID_MAX_OUT     16000.0f    // M2006 限幅 10000（若为 M3508 可改为 16384）
@@ -40,7 +40,7 @@
 
 /* 拨弹电机堵转保护参数（检测卡弹 -> 自动反转退弹 -> 连续堵转停机保护） */
 #define TRIGGER_STALL_RPM_THRES 150         // 堵转转速判定阈值 (|speed_rpm| < 150)
-#define TRIGGER_STALL_CUR_THRES 6000        // 堵转电流判定阈值 (|cur| > 6000)
+#define TRIGGER_STALL_CUR_THRES 8000        // 堵转电流判定阈值 (|cur| > 6000)
 #define TRIGGER_STALL_TIME_MS   250u        // 持续堵转触发退弹时长 (ms)
 #define TRIGGER_REVERSE_RPM     1500.0f     // 反转退弹目标转速 (rpm)
 #define TRIGGER_REVERSE_MS      200u        // 反转退弹持续时长 (ms)
@@ -64,5 +64,8 @@ extern volatile bool b_FricStatus;
 extern volatile bool b_TriggerStatus;
 extern volatile trigger_state_e e_TriggerState;
 extern volatile fp32 f_FricTargetRPM;
+extern volatile fp32 f_TriggerTargetRPM;
+extern volatile int16_t s_TriggerGiveCurrent;
+extern volatile int16_t s_Fric1GiveCurrent;
 
 #endif

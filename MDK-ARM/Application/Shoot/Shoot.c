@@ -20,6 +20,9 @@ volatile bool b_FricStatus = false;
 volatile bool b_TriggerStatus = false;
 volatile trigger_state_e e_TriggerState = TRIGGER_STATE_IDLE;
 volatile fp32 f_FricTargetRPM = 0.0f;
+volatile fp32 f_TriggerTargetRPM = 0.0f;
+volatile int16_t s_TriggerGiveCurrent = 0;
+volatile int16_t s_Fric1GiveCurrent = 0;
 
 static pid_type_def fric_pid[2];
 static pid_type_def trigger_pid;
@@ -113,6 +116,8 @@ static void trigger_reset_state(void)
 {
     b_TriggerStatus = false;
     e_TriggerState = TRIGGER_STATE_IDLE;
+    f_TriggerTargetRPM = 0.0f;
+    s_TriggerGiveCurrent = 0;
     ui_TriggerDelayMs = 0;
     ui_TriggerStallMs = 0;
     ui_TriggerRevMs = 0;
@@ -145,6 +150,7 @@ static void shoot_force_stop(void)
 {
     b_FricStatus = false;
     f_FricTargetRPM = 0.0f;
+    s_Fric1GiveCurrent = 0;
     us_CH5HoldStatus = CH5_NOTHOLD;
     ui_CH5_TIM = 0;
     trigger_reset_state();
@@ -240,6 +246,7 @@ void Shoot_Task(void const * argument)
             if (!b_FricStatus)
             {
                 f_FricTargetRPM = 0.0f;
+                s_Fric1GiveCurrent = 0;
                 trigger_reset_state();
 
                 PID_clear(&fric_pid[0]);
@@ -270,6 +277,7 @@ void Shoot_Task(void const * argument)
                 cur2 = (int16_t)PID_calc(&fric_pid[1],
                                          (fp32)pm_FricMotor2->speed_rpm,
                                          FRIC_M2_DIR * f_FricTargetRPM);
+                s_Fric1GiveCurrent = cur1;
                 CAN_cmd_shoot(cur1, cur2, 0);
 
                 /* 2. 摩擦轮启动满 0.5s 后再启动拨弹电机 (CAN1 ID 6)，带堵转检测与自动反转退弹 */
@@ -278,6 +286,8 @@ void Shoot_Task(void const * argument)
                     ui_TriggerDelayMs += SHOOT_TASK_PERIOD_MS;
                     b_TriggerStatus = false;
                     e_TriggerState = TRIGGER_STATE_IDLE;
+                    f_TriggerTargetRPM = 0.0f;
+                    s_TriggerGiveCurrent = 0;
                     PID_clear(&trigger_pid);
                     CAN_cmd_trigger(0);
                 }
@@ -298,9 +308,10 @@ void Shoot_Task(void const * argument)
                             int16_t abs_spd = (spd >= 0) ? spd : -spd;
 
                             b_TriggerStatus = true;
+                            f_TriggerTargetRPM = TRIGGER_DIR * TRIGGER_TARGET_RPM;
                             cur_trigger = (int16_t)PID_calc(&trigger_pid,
                                                             (fp32)spd,
-                                                            TRIGGER_DIR * TRIGGER_TARGET_RPM);
+                                                            f_TriggerTargetRPM);
                             int16_t abs_cur = (cur_trigger >= 0) ? cur_trigger : -cur_trigger;
 
                             /* 堵转判定：低速 + 大电流持续超过 TRIGGER_STALL_TIME_MS */
@@ -350,9 +361,10 @@ void Shoot_Task(void const * argument)
                         case TRIGGER_STATE_REVERSE:
                             /* 反转退弹 */
                             b_TriggerStatus = true;
+                            f_TriggerTargetRPM = -TRIGGER_DIR * TRIGGER_REVERSE_RPM;
                             cur_trigger = (int16_t)PID_calc(&trigger_pid,
                                                             (fp32)pm_TriggerMotor->speed_rpm,
-                                                            -TRIGGER_DIR * TRIGGER_REVERSE_RPM);
+                                                            f_TriggerTargetRPM);
                             ui_TriggerRevMs += SHOOT_TASK_PERIOD_MS;
                             if (ui_TriggerRevMs >= TRIGGER_REVERSE_MS)
                             {
@@ -369,11 +381,13 @@ void Shoot_Task(void const * argument)
                         default:
                             /* 连续堵转停机保护，发 0 电流等待松手重按 */
                             b_TriggerStatus = false;
+                            f_TriggerTargetRPM = 0.0f;
                             PID_clear(&trigger_pid);
                             cur_trigger = 0;
                             break;
                     }
 
+                    s_TriggerGiveCurrent = cur_trigger;
                     CAN_cmd_trigger(cur_trigger);
                 }
             }

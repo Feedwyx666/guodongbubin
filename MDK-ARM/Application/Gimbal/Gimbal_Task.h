@@ -17,11 +17,11 @@
 
  *----------------------------------------------------------------------------*/
 // yaw 速度环
-#define GIMBAL_YAW_SPEED_KP				80.0f // 配合 35Hz 陷波器，80 静音稳定
-#define GIMBAL_YAW_SPEED_KI				0.0f
+#define GIMBAL_YAW_SPEED_KP				320.0f // 配合 35Hz 陷波 + 18Hz 二阶低通，高刚度低滞后且高频静音
+#define GIMBAL_YAW_SPEED_KI				0.4f   // 在 KP=320 下转折频率仅 0.2Hz，补满静刚度、压 0 稳态偏置且不超调
 #define GIMBAL_YAW_SPEED_KD				0.0f			//kd2.5
 #define GIMBAL_YAW_SPEED_MAX_OUT		16000.0f  //16384
-#define GIMBAL_YAW_SPEED_MAX_IOUT		5000.0f
+#define GIMBAL_YAW_SPEED_MAX_IOUT		2500.0f
 
 // pitch 速度环
 #define GIMBAL_PITCH_SPEED_KP			100.0f
@@ -31,9 +31,9 @@
 #define GIMBAL_PITCH_SPEED_MAX_IOUT		5000.0f
 
 // yaw 位置环：
-#define GIMBAL_YAW_POSITION_KP			130.0f // 匹配 SPEED_KP=80 的相位裕度，防止小陀螺 2Hz 低频自激
+#define GIMBAL_YAW_POSITION_KP			240.0f // 配合高刚度内环 (SPEED_KP=320)，进一步压小陀螺波动至 ~±1.2°
 #define GIMBAL_YAW_POSITION_KI			0.0f   // 纯双 P 防积分饱和；若需静止抗推可微加 0.05~0.15
-#define GIMBAL_YAW_POSITION_KD			0.0f
+#define GIMBAL_YAW_POSITION_KD			0.5f
 #define GIMBAL_YAW_POSITION_MAX_OUT		300.0f
 #define GIMBAL_YAW_POSITION_MAX_IOUT	25.0f
 
@@ -94,6 +94,10 @@ typedef struct
 	fp32 notch_x2;
 	fp32 notch_y1;
 	fp32 notch_y2;
+	fp32 lpf_x1;           // 18Hz 二阶巴特沃斯低通滤波器状态
+	fp32 lpf_x2;
+	fp32 lpf_y1;
+	fp32 lpf_y2;
 	
 } gimbal_para_t;
 

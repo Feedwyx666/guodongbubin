@@ -5,6 +5,7 @@
 #include "INS_task.h"
 #include "user_lib.h"
 #include "Motor.h"
+#include "Shoot.h"
 #include "remote_control.h"
 
 #include "vofa.h"
@@ -32,10 +33,21 @@ void Gimbal_Task(void const * argument)
 	for(;;)
 	{
 		gimbal_feed_back(&gimbal_para);
-//		fp32 tx[10];
-		tx[0] = gimbal_para.gimbal_motor->speed_set;
-		tx[1] = gimbal_para.gimbal_motor->gimbal_motor_point->speed_rpm;
-		
+
+		/* VOFA+ 10通道联合遥测 (1kHz，仅由 Gimbal_Task 发送避免抢占 UART6 DMA)：
+		 * tx[0..2]: Yaw 6020  (目标转速, 实际转速, 位置环输出 pos_out)
+		 * tx[3..5]: 拨弹 3508 (目标转速, 实际转速, 输出电流)
+		 * tx[6..9]: 摩擦轮x2  (轮1目标转速, 轮1实际转速, 轮2实际转速, 轮1输出电流) */
+		tx[0] = gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].speed_set;
+		tx[1] = (fp32)gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].gimbal_motor_point->speed_rpm;
+		tx[3] = f_TriggerTargetRPM;
+		tx[4] = (fp32)get_trigger_motor_measure_point()->speed_rpm;
+		tx[5] = (fp32)s_TriggerGiveCurrent;
+		tx[6] = FRIC_M1_DIR * f_FricTargetRPM;
+		tx[7] = (fp32)get_shoot_motor_measure_point(0)->speed_rpm;
+		tx[8] = (fp32)get_shoot_motor_measure_point(1)->speed_rpm;
+		tx[9] = (fp32)s_Fric1GiveCurrent;
+
 		vofa_transmit(tx);
 		
 		if(get_chassis_mode() == CHASSIS_NO_MOVE)
@@ -238,7 +250,7 @@ gyro_z_filt += 0.6f * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyr
 		
 fp32 gyro_ff = (gyro_z_filt > 0.05f || gyro_z_filt < -0.05f) ? gyro_z_filt : 0.0f;//陀螺仪前馈死区
 		
-fp32 ff_rpm = (0.9f * gimbal_control_loop_point->yaw_omega_cmd
+fp32 ff_rpm = (1.0f * gimbal_control_loop_point->yaw_omega_cmd
              - 1.0f * gyro_ff) * (60.0f / (2.0f * PI));
 		
 //fp32 ff_rpm  = (1.2f * gimbal_control_loop_point->yaw_omega_cmd
@@ -246,12 +258,7 @@ fp32 ff_rpm = (0.9f * gimbal_control_loop_point->yaw_omega_cmd
 gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
     YAW_ECD_DIR_SIGN * (pos_out + ff_rpm);
 		
-		tx[2] = ff_rpm;
-		tx[3] = pos_out;
-		tx[4] = gimbal_control_loop_point->gimbal_ins_angle_point[1] * (180.0f / PI); // 底盘 Pitch (deg)
-		tx[5] = gimbal_control_loop_point->gimbal_ins_angle_point[2] * (180.0f / PI); // 底盘 Roll  (deg)
-		tx[6] = gimbal_control_loop_point->gimbal_ins_angle_point[0] * (180.0f / PI); // 底盘 Yaw   (deg)
-		tx[7] = gimbal_control_loop_point->yaw_relatively_angle * (180.0f / PI);      // 电机相对角 (deg)
+		tx[2] = pos_out;
 		
 		
 		
@@ -284,12 +291,12 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 							gimbal_control_loop_point->gimbal_motor[0].speed_set);
 
 	// 纯开环动摩擦力前馈（只依赖 ff_rpm，不走反馈环，避免激发 35Hz 啸叫）：
-	// 抵消同步带/滑环动摩擦，压掉小陀螺期间位置环稳态拖尾
+	// 缩窄过渡区间到 ±3 rpm，慢推右摇杆立刻破静摩擦不卡顿，同时压掉小陀螺稳态拖尾
 	fp32 ff_motor_rpm = YAW_ECD_DIR_SIGN * ff_rpm;
 	fp32 fric_ff = 0.0f;
-	if (ff_motor_rpm > 15.0f)       fric_ff =  2700.0f;
-	else if (ff_motor_rpm < -15.0f) fric_ff = -2700.0f;
-	else                            fric_ff = (2700.0f / 15.0f) * ff_motor_rpm;
+	if (ff_motor_rpm > 3.0f)        fric_ff =  2500.0f;
+	else if (ff_motor_rpm < -3.0f)  fric_ff = -2500.0f;
+	else                            fric_ff = (2500.0f / 3.0f) * ff_motor_rpm;
 	raw_cur += fric_ff;
 
 	// 35Hz 二阶陷波滤波器 (fs=1000Hz, f0=35Hz, Q=1.5)：精准挖掉同步带 28~44Hz 爆振发声，不掉低频刚度
@@ -310,8 +317,26 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 	gimbal_control_loop_point->notch_y2 = gimbal_control_loop_point->notch_y1;
 	gimbal_control_loop_point->notch_y1 = notch_cur;
 
-	// 输出电流轻度一阶低通滤波（切掉 150~300Hz 高频嗡鸣）
-	gimbal_control_loop_point->yaw_cur_filt += 0.55f * (notch_cur - gimbal_control_loop_point->yaw_cur_filt);
+	// 18Hz 二阶巴特沃斯低通滤波器 (fs=1000Hz, fc=18Hz, Q=0.7071)：
+	// 0~3Hz 增益 1.0 且相位滞后仅 9°，35~50Hz 衰减 4~8 倍，配合陷波器允许拉高 SPEED_KP 不发声
+	const fp32 lb0 =  0.0029582685f;
+	const fp32 lb1 =  0.0059165370f;
+	const fp32 lb2 =  0.0029582685f;
+	const fp32 la1 = -1.8403592878f;
+	const fp32 la2 =  0.8521923618f;
+
+	fp32 lpf_cur = lb0 * notch_cur
+				 + lb1 * gimbal_control_loop_point->lpf_x1
+				 + lb2 * gimbal_control_loop_point->lpf_x2
+				 - la1 * gimbal_control_loop_point->lpf_y1
+				 - la2 * gimbal_control_loop_point->lpf_y2;
+
+	gimbal_control_loop_point->lpf_x2 = gimbal_control_loop_point->lpf_x1;
+	gimbal_control_loop_point->lpf_x1 = notch_cur;
+	gimbal_control_loop_point->lpf_y2 = gimbal_control_loop_point->lpf_y1;
+	gimbal_control_loop_point->lpf_y1 = lpf_cur;
+
+	gimbal_control_loop_point->yaw_cur_filt = lpf_cur;
 	if (gimbal_control_loop_point->yaw_cur_filt >  GIMBAL_YAW_SPEED_MAX_OUT)
 		gimbal_control_loop_point->yaw_cur_filt =  GIMBAL_YAW_SPEED_MAX_OUT;
 	else if (gimbal_control_loop_point->yaw_cur_filt < -GIMBAL_YAW_SPEED_MAX_OUT)
@@ -344,6 +369,10 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
 	gimbal_disable_point->notch_x2 = 0.0f;
 	gimbal_disable_point->notch_y1 = 0.0f;
 	gimbal_disable_point->notch_y2 = 0.0f;
+	gimbal_disable_point->lpf_x1 = 0.0f;
+	gimbal_disable_point->lpf_x2 = 0.0f;
+	gimbal_disable_point->lpf_y1 = 0.0f;
+	gimbal_disable_point->lpf_y2 = 0.0f;
 }
 
 const fp32 *get_gimbal_yaw_relative_angle_point(void)
