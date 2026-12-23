@@ -105,13 +105,6 @@ static void gimbal_init(gimbal_para_t *gimbal_init_point)
 
 
 
-#define RC_DEADZONE         5.0f    // 摇杆死区
-#define RC_MAX_VALUE        660.0f   // DJI 遥控器单轴量程
-#define YAW_EXPO_ALPHA      0.6f     // 立方曲线权重 [0~1]，越大微调越细腻
-#define YAW_MAX_OMEGA       10.0f     // 满杆最大角速度 (rad/s)，约 258°/s
-#define YAW_LPF_DT          0.001f   // 任务周期 (s)，1ms 填 0.001f；10ms 填 0.01f
-#define YAW_LPF_TAU         0.015f   // 低通时间常数 (s)，推荐 0.010 ~ 0.020f
-
 /**
  * @brief  摇杆原始值 -> 无缝死区 -> 立方曲线 -> 一阶低通滤波
  * @param  rc_raw      遥控器通道原始值 (-660 ~ +660)
@@ -149,10 +142,6 @@ fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega)
     return *last_omega;
 }
 
-#define YAW_FRONT_ECD      194     // 改成你枪口对准车头正前方时的实际 ecd 值
-#define YAW_ECD_DIR_SIGN   1.0f     // 顺时针转云台 ecd 减小填 1.0f，增大填 -1.0f
-#define ECD_TO_RAD         (2.0f * PI / 8192.0f)
-
 static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point)
 {
 	
@@ -174,7 +163,6 @@ static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point)
 	
 }
 
-#define LEAD_LIMIT 0.2f
 static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point)
 {
 	const RC_ctrl_t *rc = gimbal_set_control_point->gimbal_remote_point;
@@ -232,12 +220,12 @@ static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point)
 //		if (err > -0.002f && err < 0.002f) err = 0.0f;//微小误差死区
 		
 		
-		if (err > 0.003f)       err -= 0.003f;
-		else if (err < -0.003f) err += 0.003f;
-		else                    err = 0.0f;
+		if (err > GIMBAL_YAW_POS_DEADZONE)       err -= GIMBAL_YAW_POS_DEADZONE;
+		else if (err < -GIMBAL_YAW_POS_DEADZONE) err += GIMBAL_YAW_POS_DEADZONE;
+		else                                     err = 0.0f;
 		
 		// 推摇杆期间或大误差期间清零位置环积分，彻底防止转动过程积分饱和导致松手回转
-		if (gimbal_control_loop_point->yaw_omega_cmd != 0.0f || err > 0.08f || err < -0.08f)
+		if (gimbal_control_loop_point->yaw_omega_cmd != 0.0f || err > GIMBAL_YAW_POS_ISEP_ERR || err < -GIMBAL_YAW_POS_ISEP_ERR)
 		{
 			gimbal_control_loop_point->gimbal_yaw_position_pid.Iout = 0.0f;
 		}
@@ -246,12 +234,12 @@ static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point)
 		
 		
 		static fp32 gyro_z_filt = 0.0f;
-gyro_z_filt += 0.6f * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyro_z_filt);
+		gyro_z_filt += GIMBAL_YAW_GYRO_LPF_ALPHA * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyro_z_filt);
 		
-fp32 gyro_ff = (gyro_z_filt > 0.05f || gyro_z_filt < -0.05f) ? gyro_z_filt : 0.0f;//陀螺仪前馈死区
+		fp32 gyro_ff = (gyro_z_filt > GIMBAL_YAW_GYRO_DEADZONE || gyro_z_filt < -GIMBAL_YAW_GYRO_DEADZONE) ? gyro_z_filt : 0.0f;
 		
-fp32 ff_rpm = (1.0f * gimbal_control_loop_point->yaw_omega_cmd
-             - 1.0f * gyro_ff) * (60.0f / (2.0f * PI));
+		fp32 ff_rpm = (GIMBAL_YAW_RC_FF_GAIN * gimbal_control_loop_point->yaw_omega_cmd
+		             - GIMBAL_YAW_GYRO_FF_GAIN * gyro_ff) * (60.0f / (2.0f * PI));
 		
 //fp32 ff_rpm  = (1.2f * gimbal_control_loop_point->yaw_omega_cmd
 //              - 1.6f * gimbal_control_loop_point->gimbal_ins_gyro_point[2]) * (60.0f / (2.0f * PI));
@@ -291,45 +279,31 @@ gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
 							gimbal_control_loop_point->gimbal_motor[0].speed_set);
 
 	// 纯开环动摩擦力前馈（只依赖 ff_rpm，不走反馈环，避免激发 35Hz 啸叫）：
-	// 缩窄过渡区间到 ±3 rpm，慢推右摇杆立刻破静摩擦不卡顿，同时压掉小陀螺稳态拖尾
 	fp32 ff_motor_rpm = YAW_ECD_DIR_SIGN * ff_rpm;
 	fp32 fric_ff = 0.0f;
-	if (ff_motor_rpm > 3.0f)        fric_ff =  2500.0f;
-	else if (ff_motor_rpm < -3.0f)  fric_ff = -2500.0f;
-	else                            fric_ff = (2500.0f / 3.0f) * ff_motor_rpm;
+	if (ff_motor_rpm > GIMBAL_YAW_FRIC_FF_RAMP_RPM)        fric_ff =  GIMBAL_YAW_FRIC_FF_CUR;
+	else if (ff_motor_rpm < -GIMBAL_YAW_FRIC_FF_RAMP_RPM)  fric_ff = -GIMBAL_YAW_FRIC_FF_CUR;
+	else                                                   fric_ff = (GIMBAL_YAW_FRIC_FF_CUR / GIMBAL_YAW_FRIC_FF_RAMP_RPM) * ff_motor_rpm;
 	raw_cur += fric_ff;
 
-	// 35Hz 二阶陷波滤波器 (fs=1000Hz, f0=35Hz, Q=1.5)：精准挖掉同步带 28~44Hz 爆振发声，不掉低频刚度
-	const fp32 b0 =  0.93221456f;
-	const fp32 b1 = -1.81952778f;
-	const fp32 b2 =  0.93221456f;
-	const fp32 a1 = -1.81952778f;
-	const fp32 a2 =  0.86442913f;
-
-	fp32 notch_cur = b0 * raw_cur
-				   + b1 * gimbal_control_loop_point->notch_x1
-				   + b2 * gimbal_control_loop_point->notch_x2
-				   - a1 * gimbal_control_loop_point->notch_y1
-				   - a2 * gimbal_control_loop_point->notch_y2;
+	// 35Hz 二阶陷波滤波器（系数定义见 Gimbal_Task.h）
+	fp32 notch_cur = GIMBAL_YAW_NOTCH_B0 * raw_cur
+				   + GIMBAL_YAW_NOTCH_B1 * gimbal_control_loop_point->notch_x1
+				   + GIMBAL_YAW_NOTCH_B2 * gimbal_control_loop_point->notch_x2
+				   - GIMBAL_YAW_NOTCH_A1 * gimbal_control_loop_point->notch_y1
+				   - GIMBAL_YAW_NOTCH_A2 * gimbal_control_loop_point->notch_y2;
 
 	gimbal_control_loop_point->notch_x2 = gimbal_control_loop_point->notch_x1;
 	gimbal_control_loop_point->notch_x1 = raw_cur;
 	gimbal_control_loop_point->notch_y2 = gimbal_control_loop_point->notch_y1;
 	gimbal_control_loop_point->notch_y1 = notch_cur;
 
-	// 18Hz 二阶巴特沃斯低通滤波器 (fs=1000Hz, fc=18Hz, Q=0.7071)：
-	// 0~3Hz 增益 1.0 且相位滞后仅 9°，35~50Hz 衰减 4~8 倍，配合陷波器允许拉高 SPEED_KP 不发声
-	const fp32 lb0 =  0.0029582685f;
-	const fp32 lb1 =  0.0059165370f;
-	const fp32 lb2 =  0.0029582685f;
-	const fp32 la1 = -1.8403592878f;
-	const fp32 la2 =  0.8521923618f;
-
-	fp32 lpf_cur = lb0 * notch_cur
-				 + lb1 * gimbal_control_loop_point->lpf_x1
-				 + lb2 * gimbal_control_loop_point->lpf_x2
-				 - la1 * gimbal_control_loop_point->lpf_y1
-				 - la2 * gimbal_control_loop_point->lpf_y2;
+	// 18Hz 二阶巴特沃斯低通滤波器（系数定义见 Gimbal_Task.h）
+	fp32 lpf_cur = GIMBAL_YAW_LPF_B0 * notch_cur
+				 + GIMBAL_YAW_LPF_B1 * gimbal_control_loop_point->lpf_x1
+				 + GIMBAL_YAW_LPF_B2 * gimbal_control_loop_point->lpf_x2
+				 - GIMBAL_YAW_LPF_A1 * gimbal_control_loop_point->lpf_y1
+				 - GIMBAL_YAW_LPF_A2 * gimbal_control_loop_point->lpf_y2;
 
 	gimbal_control_loop_point->lpf_x2 = gimbal_control_loop_point->lpf_x1;
 	gimbal_control_loop_point->lpf_x1 = notch_cur;

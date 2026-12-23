@@ -5,10 +5,6 @@
 #include "math.h"
 #include "Gimbal_Task.h"
 
-#define R 0.5f
-#define K 15.0f
-
-#define PI 3.14159265f
 pid_type_def shoot_pid[4];
 fp32 shoot_pid_param[3] = {SHOOT_MOTOR_PID_KP, SHOOT_MOTOR_PID_KI, SHOOT_MOTOR_PID_KD};
 static const fp32 chassis_follow_pid_param[3] = {CHASSIS_FOLLOW_PID_KP, CHASSIS_FOLLOW_PID_KI, CHASSIS_FOLLOW_PID_KD};
@@ -153,7 +149,7 @@ static void chassis_set_speed(chassis_para_t *chassis_set_control_point)
 		case CHASSIS_HEADLESS:
 			PID_clear(&chassis_set_control_point->follow_pid);
 			if(chassis_set_control_point->chassis_remote_point->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP)
-				chassis_set_control_point->spin = 500;
+				chassis_set_control_point->spin = CHASSIS_SPIN_WZ;
 			else
 				chassis_set_control_point->spin = 0;
 			chassis_set_control_point->rc_ch[0] = chassis_set_control_point->chassis_remote_point->rc.ch[0];
@@ -199,16 +195,16 @@ static void chassis_calculate_wheelspeed(chassis_para_t *chassis_set_control_poi
 
 		chassis_set_control_point->chassis_motor[0].speed_rpm_set = chassis_set_control_point->chassis_speed_set.vx
 																	+chassis_set_control_point->chassis_speed_set.vy
-																	+R*chassis_set_control_point->chassis_speed_set.wz;
+																	+CHASSIS_WZ_R*chassis_set_control_point->chassis_speed_set.wz;
 		chassis_set_control_point->chassis_motor[1].speed_rpm_set = chassis_set_control_point->chassis_speed_set.vx
 																	-chassis_set_control_point->chassis_speed_set.vy
-																	+R*chassis_set_control_point->chassis_speed_set.wz;
+																	+CHASSIS_WZ_R*chassis_set_control_point->chassis_speed_set.wz;
 		chassis_set_control_point->chassis_motor[2].speed_rpm_set = -chassis_set_control_point->chassis_speed_set.vx
 																	-chassis_set_control_point->chassis_speed_set.vy
-																	+R*chassis_set_control_point->chassis_speed_set.wz;
+																	+CHASSIS_WZ_R*chassis_set_control_point->chassis_speed_set.wz;
 		chassis_set_control_point->chassis_motor[3].speed_rpm_set = -chassis_set_control_point->chassis_speed_set.vx
 																	+chassis_set_control_point->chassis_speed_set.vy
-																	+R*chassis_set_control_point->chassis_speed_set.wz;
+																	+CHASSIS_WZ_R*chassis_set_control_point->chassis_speed_set.wz;
 
 }
 
@@ -222,16 +218,16 @@ static void calculate_chassis_motor_current(chassis_para_t *chassis_set_mode_poi
 	
 	chassis_set_mode_point->chassis_motor[0].give_current = PID_calc(&chassis_set_mode_point->chassis_motor[0].speed_pid, 
 												chassis_set_mode_point->chassis_motor[0].speed_rpm,
-												K*chassis_set_mode_point->chassis_motor[0].speed_rpm_set);
+												CHASSIS_SPEED_K*chassis_set_mode_point->chassis_motor[0].speed_rpm_set);
 	chassis_set_mode_point->chassis_motor[1].give_current = PID_calc(&chassis_set_mode_point->chassis_motor[1].speed_pid, 
 												chassis_set_mode_point->chassis_motor[1].speed_rpm,
-												K*chassis_set_mode_point->chassis_motor[1].speed_rpm_set);
+												CHASSIS_SPEED_K*chassis_set_mode_point->chassis_motor[1].speed_rpm_set);
 	chassis_set_mode_point->chassis_motor[2].give_current = PID_calc(&chassis_set_mode_point->chassis_motor[2].speed_pid, 
 												chassis_set_mode_point->chassis_motor[2].speed_rpm,
-												K*chassis_set_mode_point->chassis_motor[2].speed_rpm_set);
+												CHASSIS_SPEED_K*chassis_set_mode_point->chassis_motor[2].speed_rpm_set);
 	chassis_set_mode_point->chassis_motor[3].give_current = PID_calc(&chassis_set_mode_point->chassis_motor[3].speed_pid, 
 												chassis_set_mode_point->chassis_motor[3].speed_rpm,
-												K*chassis_set_mode_point->chassis_motor[3].speed_rpm_set);
+												CHASSIS_SPEED_K*chassis_set_mode_point->chassis_motor[3].speed_rpm_set);
 	
 	
 }

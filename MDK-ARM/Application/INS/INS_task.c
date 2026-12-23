@@ -40,17 +40,6 @@
 
 #define IMU_temp_PWM(pwm)  imu_pwm_set(pwm)                    //pwm给定
 
-#define BMI088_BOARD_INSTALL_SPIN_MATRIX    \
-    {0.0f, 0.0f, 1.0f},                     \
-    {0.0f, 1.0f, 0.0f},                     \
-    {-1.0f, 0.0f, 0.0f}                      \
-
-
-#define IST8310_BOARD_INSTALL_SPIN_MATRIX   \
-    {1.0f, 0.0f, 0.0f},                     \
-    {0.0f, 1.0f, 0.0f},                     \
-    {0.0f, 0.0f, 1.0f}                      \
-
 
 /**
   * @brief          rotate the gyro, accel and mag, and calculate the zero drift, because sensors have 
@@ -266,8 +255,8 @@ void INS_task(void const * argument)
                            + accel_fliter_3[1] * accel_fliter_3[1]
                            + accel_fliter_3[2] * accel_fliter_3[2];
         static const fp32 zero_accel[3] = {0.0f, 0.0f, 0.0f};
-        const fp32 *ahrs_accel = (INS_gyro[2] > 0.5f || INS_gyro[2] < -0.5f ||
-                                  accel_norm_sq < 70.0f || accel_norm_sq > 125.0f)
+        const fp32 *ahrs_accel = (INS_gyro[2] > INS_SPIN_GYRO_THRES || INS_gyro[2] < -INS_SPIN_GYRO_THRES ||
+                                  accel_norm_sq < INS_ACCEL_NORM_SQ_MIN || accel_norm_sq > INS_ACCEL_NORM_SQ_MAX)
                                  ? zero_accel : accel_fliter_3;
 
         AHRS_update(INS_quat, timing_time, INS_gyro, (fp32 *)ahrs_accel, INS_mag);

@@ -10,6 +10,15 @@
 
 
 
+#ifndef PI
+#define PI 3.14159265f
+#endif
+
+/* 底盘麦轮运动学与小陀螺参数 */
+#define CHASSIS_WZ_R                0.5f    // 麦轮自转臂长权重系数
+#define CHASSIS_SPEED_K             15.0f   // 摇杆速度映射到 3508 目标转速 (rpm) 的比例系数
+#define CHASSIS_SPIN_WZ             500     // 无头小陀螺自转速度指令
+
 #define InitialShootRPM 9500
 
 #define SHOOT_MOTOR_MAX_OUT 16384.0f

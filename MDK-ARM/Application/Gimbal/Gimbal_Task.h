@@ -46,7 +46,53 @@
 
 #define GIMBAL_YAW_MOTOR			0
 
+#ifndef PI
 #define PI 3.14159265f
+#endif
+
+/*------------------------------------------------------------------------------
+ * 摇杆手感曲线与编码器标定参数
+ *----------------------------------------------------------------------------*/
+#define RC_DEADZONE                 5.0f                    // 右摇杆死区 (原始值)
+#define RC_MAX_VALUE                660.0f                  // DJI 遥控器单轴量程
+#define YAW_EXPO_ALPHA              0.6f                    // 立方曲线权重 [0~1]，越大微调越细腻
+#define YAW_MAX_OMEGA               10.0f                   // 满杆最大角速度 (rad/s)
+#define YAW_LPF_DT                  0.001f                  // 任务周期 (s)，1ms = 0.001f
+#define YAW_LPF_TAU                 0.015f                  // 摇杆一阶低通时间常数 (s)
+
+#define YAW_FRONT_ECD               194                     // 枪口对准车头正前方时的 6020 编码器值
+#define YAW_ECD_DIR_SIGN            1.0f                    // 顺时针转云台 ecd 减小填 1.0f，增大填 -1.0f
+#define ECD_TO_RAD                  (2.0f * PI / 8192.0f)   // 编码器值转弧度系数
+#define LEAD_LIMIT                  0.2f                    // 推杆目标超前角限幅 (rad，约 ±11.5°)
+
+/*------------------------------------------------------------------------------
+ * 前馈、死区与积分分离参数
+ *----------------------------------------------------------------------------*/
+#define GIMBAL_YAW_POS_DEADZONE     0.003f                  // 位置误差无缝死区 (rad，约 ±0.17°)
+#define GIMBAL_YAW_POS_ISEP_ERR     0.08f                   // 位置环积分分离误差阈值 (rad，约 4.6°)
+#define GIMBAL_YAW_GYRO_LPF_ALPHA   0.6f                    // 底盘陀螺仪 Z 轴一阶低通系数
+#define GIMBAL_YAW_GYRO_DEADZONE    0.05f                   // 底盘陀螺仪前馈零漂死区 (rad/s)
+#define GIMBAL_YAW_RC_FF_GAIN       1.0f                    // 摇杆角速度前馈系数
+#define GIMBAL_YAW_GYRO_FF_GAIN     1.0f                    // 底盘旋转反向前馈系数
+#define GIMBAL_YAW_FRIC_FF_CUR      2500.0f                 // 纯开环库仑动摩擦力前馈电流
+#define GIMBAL_YAW_FRIC_FF_RAMP_RPM 3.0f                    // 动摩擦力前馈线性过渡区间 (±rpm)
+
+/*------------------------------------------------------------------------------
+ * 电流输出滤波器系数 (fs = 1000Hz)
+ *----------------------------------------------------------------------------*/
+// 35Hz 二阶陷波滤波器 (f0=35Hz, Q=1.5)：精准挖掉同步带 28~44Hz 爆振发声
+#define GIMBAL_YAW_NOTCH_B0         ( 0.93221456f)
+#define GIMBAL_YAW_NOTCH_B1         (-1.81952778f)
+#define GIMBAL_YAW_NOTCH_B2         ( 0.93221456f)
+#define GIMBAL_YAW_NOTCH_A1         (-1.81952778f)
+#define GIMBAL_YAW_NOTCH_A2         ( 0.86442913f)
+
+// 18Hz 二阶巴特沃斯低通滤波器 (fc=18Hz, Q=0.7071)：0~3Hz 满刚度，35~50Hz 强衰减防啸叫
+#define GIMBAL_YAW_LPF_B0           ( 0.0029582685f)
+#define GIMBAL_YAW_LPF_B1           ( 0.0059165370f)
+#define GIMBAL_YAW_LPF_B2           ( 0.0029582685f)
+#define GIMBAL_YAW_LPF_A1           (-1.8403592878f)
+#define GIMBAL_YAW_LPF_A2           ( 0.8521923618f)
 
 
 

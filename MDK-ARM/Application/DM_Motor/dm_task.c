@@ -7,8 +7,6 @@
 #include "user_lib.h"
 #include "remote_control.h"
 
-#define PI 3.14159265f
-
 typedef enum
 {
     DM_CH4_IDLE = 0,
@@ -279,7 +277,7 @@ void DM_Motor_Task(void const * argument)
                     pitch_vel = dm_ramp_pitch_to(DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
                     dm_sync_move_to(lift_pos_set, &lift_pos_set, pitch_vel);
                 }
-                else if (dm_motor_4340.para.pos < DM_DOWN_ARRIVE_POS || fabsf(lift_pos_set - DM_LIFT_POS_DOWN) > 0.02f)
+                else if (dm_motor_4340.para.pos < DM_DOWN_ARRIVE_POS || fabsf(lift_pos_set - DM_LIFT_POS_DOWN) > DM_POS_SET_ARRIVE_ERR)
                 {
                     pitch_vel = dm_ramp_pitch_to(DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
                     dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel);
@@ -304,7 +302,7 @@ void DM_Motor_Task(void const * argument)
                  * 2. 到达最高处 (-PI/2) 后才解锁右摇杆 ±20° Pitch 调节。 */
                 fp32 pitch_vel = 0.0f;
                 if (fabsf(dm_motor_4340.para.pos - DM_LIFT_POS_UP) <= DM_UP_ARRIVE_ERR
-                    && fabsf(lift_pos_set - DM_LIFT_POS_UP) < 0.02f)
+                    && fabsf(lift_pos_set - DM_LIFT_POS_UP) < DM_POS_SET_ARRIVE_ERR)
                 {
                     pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
                 }

@@ -4,6 +4,10 @@
 #include "struct_typedef.h"
 #include "dm4310_drv.h"
 
+#ifndef PI
+#define PI 3.14159265f
+#endif
+
 /* 达妙电机抬升状态机 */
 typedef enum
 {
@@ -52,6 +56,7 @@ typedef enum
 #define DM_FOLD_PITCH_DOWN_RAD  (0.25f)         // 折叠过程中保持的朝下低头偏置 (rad，约 +10°，正值为朝下，抵消滞后防抬头撞限位)
 #define DM_UP_ARRIVE_ERR        (0.08f)         // 判定已到达最高处的误差阈值 (rad，约 4.6°)
 #define DM_DOWN_ARRIVE_POS      (-0.05f)        // 判定已降到底部的阈值 (rad)
+#define DM_POS_SET_ARRIVE_ERR   (0.02f)         // 判定规划设定值已到达目标的阈值 (rad)
 #define DM_PITCH_RC_DEADZONE    (20)            // 右摇杆死区
 #define DM_PITCH_DIR            (-1.0f)         // 推杆方向（保持你已调好的方向）
 
