@@ -24,18 +24,11 @@ volatile fp32 f_TriggerTargetRPM = 0.0f;
 volatile int16_t s_TriggerGiveCurrent = 0;
 volatile int16_t s_Fric1GiveCurrent = 0;
 
-static pid_type_def fric_pid[2];
 static pid_type_def trigger_pid;
-static const fp32 fric_pid_param[3]    = {FRIC_PID_KP, FRIC_PID_KI, FRIC_PID_KD};
 static const fp32 trigger_pid_param[3] = {TRIGGER_PID_KP, TRIGGER_PID_KI, TRIGGER_PID_KD};
 
-static const motor_measure_t *pm_FricMotor1   = NULL;  // CAN2 ID 1 (0x201)
-static const motor_measure_t *pm_FricMotor2   = NULL;  // CAN2 ID 2 (0x202)
 static const motor_measure_t *pm_TriggerMotor = NULL;  // CAN1 ID 6 (0x206)
 
-static uint8_t  us_CH5HoldStatus = CH5_NOTHOLD;
-static uint16_t ui_CH5_TIM = 0;
-static uint16_t ui_TriggerDelayMs = 0;
 static uint16_t ui_TriggerStallMs = 0;
 static uint16_t ui_TriggerRevMs = 0;
 static uint16_t ui_TriggerNormalMs = 0;
@@ -118,7 +111,6 @@ static void trigger_reset_state(void)
     e_TriggerState = TRIGGER_STATE_IDLE;
     f_TriggerTargetRPM = 0.0f;
     s_TriggerGiveCurrent = 0;
-    ui_TriggerDelayMs = 0;
     ui_TriggerStallMs = 0;
     ui_TriggerRevMs = 0;
     ui_TriggerNormalMs = 0;
@@ -128,21 +120,15 @@ static void trigger_reset_state(void)
 
 static void shoot_motor_init(void)
 {
-    pm_FricMotor1   = get_shoot_motor_measure_point(0);  // CAN2 0x201 (ID 1)
-    pm_FricMotor2   = get_shoot_motor_measure_point(1);  // CAN2 0x202 (ID 2)
     pm_TriggerMotor = get_trigger_motor_measure_point(); // CAN1 0x206 (ID 6)
-
-    PID_init(&fric_pid[0], PID_POSITION, fric_pid_param, FRIC_PID_MAX_OUT, FRIC_PID_MAX_IOUT);
-    PID_init(&fric_pid[1], PID_POSITION, fric_pid_param, FRIC_PID_MAX_OUT, FRIC_PID_MAX_IOUT);
     PID_init(&trigger_pid, PID_POSITION, trigger_pid_param, TRIGGER_PID_MAX_OUT, TRIGGER_PID_MAX_IOUT);
 
     b_FricStatus = false;
     f_FricTargetRPM = 0.0f;
-    us_CH5HoldStatus = CH5_NOTHOLD;
-    ui_CH5_TIM = 0;
+    s_Fric1GiveCurrent = 0;
     trigger_reset_state();
 
-    CAN_cmd_shoot(0, 0, 0);
+    /* 双板模式：底盘 CAN2 已专用于双板通信，底盘不再调用 CAN_cmd_shoot，仅控制 CAN1 ID 6 拨弹 */
     CAN_cmd_trigger(0);
 }
 
@@ -151,246 +137,134 @@ static void shoot_force_stop(void)
     b_FricStatus = false;
     f_FricTargetRPM = 0.0f;
     s_Fric1GiveCurrent = 0;
-    us_CH5HoldStatus = CH5_NOTHOLD;
-    ui_CH5_TIM = 0;
     trigger_reset_state();
 
-    PID_clear(&fric_pid[0]);
-    PID_clear(&fric_pid[1]);
-
-    CAN_cmd_shoot(0, 0, 0);
     CAN_cmd_trigger(0);
-}
-
-/* 长按 CH5 (rc.ch[4]) 满 500ms 开启摩擦轮，松开立即关闭 */
-static void fric_update_ch5_state(const RC_ctrl_t *rc)
-{
-    int16_t ch5 = rc->rc.ch[SHOOT_CONTROL_CHANNEL];
-
-    switch (us_CH5HoldStatus)
-    {
-        case CH5_NOTHOLD:
-            b_FricStatus = false;
-            ui_CH5_TIM = 0;
-            if (ch5 > FRIC_CH5_HOLD_THRES)
-            {
-                us_CH5HoldStatus = CH5_HOLDING;
-            }
-            break;
-
-        case CH5_HOLDING:
-            b_FricStatus = false;
-            if (ch5 <= FRIC_CH5_HOLD_THRES)
-            {
-                /* 未满 500ms 提前松手，取消本次触发 */
-                us_CH5HoldStatus = CH5_NOTHOLD;
-                ui_CH5_TIM = 0;
-            }
-            else
-            {
-                ui_CH5_TIM += SHOOT_TASK_PERIOD_MS;
-                if (ui_CH5_TIM >= FRIC_CH5_HOLD_MS)
-                {
-                    /* 长按满 500ms：开启摩擦轮 */
-                    b_FricStatus = true;
-                    us_CH5HoldStatus = CH5_SIGNALTOSHOOT;
-                }
-            }
-            break;
-
-        case CH5_SIGNALTOSHOOT:
-            b_FricStatus = true;
-            if (ch5 < FRIC_CH5_RELEASE_THRES)
-            {
-                /* 松开拨轮，立即关闭摩擦轮和拨弹（发 0 电流） */
-                b_FricStatus = false;
-                us_CH5HoldStatus = CH5_NOTHOLD;
-                ui_CH5_TIM = 0;
-            }
-            break;
-
-        default:
-            b_FricStatus = false;
-            us_CH5HoldStatus = CH5_NOTHOLD;
-            ui_CH5_TIM = 0;
-            break;
-    }
 }
 
 void Shoot_Task(void const * argument)
 {
-    const RC_ctrl_t *rc = get_remote_control_point();
-
+    (void)argument;
     shoot_motor_init();
     Buzzer_Music_Init();
     Music_Play(VexStart, sizeof(VexStart) / sizeof(VexStart[0]));
 
     for (;;)
     {
-        int16_t cur1 = 0, cur2 = 0, cur_trigger = 0;
+        int16_t cur_trigger = 0;
+        const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
 
-        rc = get_remote_control_point();
-
-        /* 最高优先级：遥控器下电、断联或数据出错时立即断输出 */
-        if (rc_is_lost()
-            || RC_data_is_error()
-            || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+        /* 最高优先级：双板通信断联、云台急停/遥控失联 -> 立即断拨弹电流 */
+        if (board_rc_is_lost()
+            || up->safe_stop
+            || up->s0 == RC_SW_DOWN)
         {
             shoot_force_stop();
         }
+        else if (!up->fric_ready)
+        {
+            /* 云台摩擦轮未启动满 0.5s 或已松手关闭 -> 立即停拨弹并复位堵转状态 */
+            b_FricStatus = false;
+            trigger_reset_state();
+            CAN_cmd_trigger(0);
+        }
         else
         {
-            /* 检测长按 CH5 (rc.ch[4]) 开启摩擦轮，松开立即关闭 */
-            fric_update_ch5_state(rc);
+            /* 云台摩擦轮已就绪 (fric_ready == 1)，启动 CAN1 ID 6 拨弹 + 堵转自动退弹 */
+            b_FricStatus = true;
 
-            if (!b_FricStatus)
+            if (e_TriggerState == TRIGGER_STATE_IDLE)
             {
-                f_FricTargetRPM = 0.0f;
-                s_Fric1GiveCurrent = 0;
-                trigger_reset_state();
-
-                PID_clear(&fric_pid[0]);
-                PID_clear(&fric_pid[1]);
-
-                CAN_cmd_shoot(0, 0, 0);
-                CAN_cmd_trigger(0);
+                e_TriggerState = TRIGGER_STATE_RUN;
+                ui_TriggerStallMs = 0;
+                ui_TriggerNormalMs = 0;
             }
-            else
+
+            switch (e_TriggerState)
             {
-                /* 1. 摩擦轮软启动斜坡 + 闭环速度控制 (CAN2 ID 1 & ID 2) */
-                if (f_FricTargetRPM < FRIC_TARGET_RPM)
+                case TRIGGER_STATE_RUN:
                 {
-                    f_FricTargetRPM += FRIC_RAMP_STEP_RPM;
-                    if (f_FricTargetRPM > FRIC_TARGET_RPM)
-                        f_FricTargetRPM = FRIC_TARGET_RPM;
-                }
-                else if (f_FricTargetRPM > FRIC_TARGET_RPM)
-                {
-                    f_FricTargetRPM -= FRIC_RAMP_STEP_RPM;
-                    if (f_FricTargetRPM < FRIC_TARGET_RPM)
-                        f_FricTargetRPM = FRIC_TARGET_RPM;
-                }
+                    int16_t spd = pm_TriggerMotor->speed_rpm;
+                    int16_t abs_spd = (spd >= 0) ? spd : -spd;
 
-                cur1 = (int16_t)PID_calc(&fric_pid[0],
-                                         (fp32)pm_FricMotor1->speed_rpm,
-                                         FRIC_M1_DIR * f_FricTargetRPM);
-                cur2 = (int16_t)PID_calc(&fric_pid[1],
-                                         (fp32)pm_FricMotor2->speed_rpm,
-                                         FRIC_M2_DIR * f_FricTargetRPM);
-                s_Fric1GiveCurrent = cur1;
-                CAN_cmd_shoot(cur1, cur2, 0);
+                    b_TriggerStatus = true;
+                    f_TriggerTargetRPM = TRIGGER_DIR * TRIGGER_TARGET_RPM;
+                    cur_trigger = (int16_t)PID_calc(&trigger_pid,
+                                                    (fp32)spd,
+                                                    f_TriggerTargetRPM);
+                    int16_t abs_cur = (cur_trigger >= 0) ? cur_trigger : -cur_trigger;
 
-                /* 2. 摩擦轮启动满 0.5s 后再启动拨弹电机 (CAN1 ID 6)，带堵转检测与自动反转退弹 */
-                if (ui_TriggerDelayMs < TRIGGER_START_DELAY_MS)
-                {
-                    ui_TriggerDelayMs += SHOOT_TASK_PERIOD_MS;
-                    b_TriggerStatus = false;
-                    e_TriggerState = TRIGGER_STATE_IDLE;
-                    f_TriggerTargetRPM = 0.0f;
-                    s_TriggerGiveCurrent = 0;
-                    PID_clear(&trigger_pid);
-                    CAN_cmd_trigger(0);
-                }
-                else
-                {
-                    if (e_TriggerState == TRIGGER_STATE_IDLE)
+                    /* 堵转判定：低速 + 大电流持续超过 TRIGGER_STALL_TIME_MS */
+                    if (abs_spd < TRIGGER_STALL_RPM_THRES && abs_cur > TRIGGER_STALL_CUR_THRES)
                     {
-                        e_TriggerState = TRIGGER_STATE_RUN;
-                        ui_TriggerStallMs = 0;
+                        ui_TriggerStallMs += SHOOT_TASK_PERIOD_MS;
                         ui_TriggerNormalMs = 0;
-                    }
 
-                    switch (e_TriggerState)
-                    {
-                        case TRIGGER_STATE_RUN:
+                        if (ui_TriggerStallMs >= TRIGGER_STALL_TIME_MS)
                         {
-                            int16_t spd = pm_TriggerMotor->speed_rpm;
-                            int16_t abs_spd = (spd >= 0) ? spd : -spd;
+                            ui_TriggerStallMs = 0;
+                            uc_TriggerRetryCnt++;
+                            PID_clear(&trigger_pid);
 
-                            b_TriggerStatus = true;
-                            f_TriggerTargetRPM = TRIGGER_DIR * TRIGGER_TARGET_RPM;
-                            cur_trigger = (int16_t)PID_calc(&trigger_pid,
-                                                            (fp32)spd,
-                                                            f_TriggerTargetRPM);
-                            int16_t abs_cur = (cur_trigger >= 0) ? cur_trigger : -cur_trigger;
-
-                            /* 堵转判定：低速 + 大电流持续超过 TRIGGER_STALL_TIME_MS */
-                            if (abs_spd < TRIGGER_STALL_RPM_THRES && abs_cur > TRIGGER_STALL_CUR_THRES)
+                            if (uc_TriggerRetryCnt > TRIGGER_MAX_RETRY)
                             {
-                                ui_TriggerStallMs += SHOOT_TASK_PERIOD_MS;
-                                ui_TriggerNormalMs = 0;
-
-                                if (ui_TriggerStallMs >= TRIGGER_STALL_TIME_MS)
-                                {
-                                    ui_TriggerStallMs = 0;
-                                    uc_TriggerRetryCnt++;
-                                    PID_clear(&trigger_pid);
-
-                                    if (uc_TriggerRetryCnt > TRIGGER_MAX_RETRY)
-                                    {
-                                        /* 连续退弹超限，停转保护直到松开 CH5 复位 */
-                                        e_TriggerState = TRIGGER_STATE_LOCKED;
-                                        b_TriggerStatus = false;
-                                        cur_trigger = 0;
-                                    }
-                                    else
-                                    {
-                                        /* 进入反转退弹 */
-                                        e_TriggerState = TRIGGER_STATE_REVERSE;
-                                        ui_TriggerRevMs = 0;
-                                        cur_trigger = 0;
-                                    }
-                                }
+                                e_TriggerState = TRIGGER_STATE_LOCKED;
+                                b_TriggerStatus = false;
+                                cur_trigger = 0;
                             }
                             else
                             {
-                                ui_TriggerStallMs = 0;
-                                if (uc_TriggerRetryCnt > 0)
-                                {
-                                    ui_TriggerNormalMs += SHOOT_TASK_PERIOD_MS;
-                                    if (ui_TriggerNormalMs >= TRIGGER_CLEAR_RETRY_MS)
-                                    {
-                                        uc_TriggerRetryCnt = 0;
-                                        ui_TriggerNormalMs = 0;
-                                    }
-                                }
-                            }
-                            break;
-                        }
-
-                        case TRIGGER_STATE_REVERSE:
-                            /* 反转退弹 */
-                            b_TriggerStatus = true;
-                            f_TriggerTargetRPM = -TRIGGER_DIR * TRIGGER_REVERSE_RPM;
-                            cur_trigger = (int16_t)PID_calc(&trigger_pid,
-                                                            (fp32)pm_TriggerMotor->speed_rpm,
-                                                            f_TriggerTargetRPM);
-                            ui_TriggerRevMs += SHOOT_TASK_PERIOD_MS;
-                            if (ui_TriggerRevMs >= TRIGGER_REVERSE_MS)
-                            {
+                                e_TriggerState = TRIGGER_STATE_REVERSE;
                                 ui_TriggerRevMs = 0;
-                                ui_TriggerStallMs = 0;
-                                ui_TriggerNormalMs = 0;
-                                PID_clear(&trigger_pid);
-                                e_TriggerState = TRIGGER_STATE_RUN;
                                 cur_trigger = 0;
                             }
-                            break;
-
-                        case TRIGGER_STATE_LOCKED:
-                        default:
-                            /* 连续堵转停机保护，发 0 电流等待松手重按 */
-                            b_TriggerStatus = false;
-                            f_TriggerTargetRPM = 0.0f;
-                            PID_clear(&trigger_pid);
-                            cur_trigger = 0;
-                            break;
+                        }
                     }
-
-                    s_TriggerGiveCurrent = cur_trigger;
-                    CAN_cmd_trigger(cur_trigger);
+                    else
+                    {
+                        ui_TriggerStallMs = 0;
+                        if (uc_TriggerRetryCnt > 0)
+                        {
+                            ui_TriggerNormalMs += SHOOT_TASK_PERIOD_MS;
+                            if (ui_TriggerNormalMs >= TRIGGER_CLEAR_RETRY_MS)
+                            {
+                                uc_TriggerRetryCnt = 0;
+                                ui_TriggerNormalMs = 0;
+                            }
+                        }
+                    }
+                    break;
                 }
+
+                case TRIGGER_STATE_REVERSE:
+                    b_TriggerStatus = true;
+                    f_TriggerTargetRPM = -TRIGGER_DIR * TRIGGER_REVERSE_RPM;
+                    cur_trigger = (int16_t)PID_calc(&trigger_pid,
+                                                    (fp32)pm_TriggerMotor->speed_rpm,
+                                                    f_TriggerTargetRPM);
+                    ui_TriggerRevMs += SHOOT_TASK_PERIOD_MS;
+                    if (ui_TriggerRevMs >= TRIGGER_REVERSE_MS)
+                    {
+                        ui_TriggerRevMs = 0;
+                        ui_TriggerStallMs = 0;
+                        ui_TriggerNormalMs = 0;
+                        PID_clear(&trigger_pid);
+                        e_TriggerState = TRIGGER_STATE_RUN;
+                        cur_trigger = 0;
+                    }
+                    break;
+
+                case TRIGGER_STATE_LOCKED:
+                default:
+                    b_TriggerStatus = false;
+                    f_TriggerTargetRPM = 0.0f;
+                    PID_clear(&trigger_pid);
+                    cur_trigger = 0;
+                    break;
             }
+
+            s_TriggerGiveCurrent = cur_trigger;
+            CAN_cmd_trigger(cur_trigger);
         }
 
         osDelay(SHOOT_TASK_PERIOD_MS);

@@ -32,25 +32,31 @@ void Gimbal_Task(void const * argument)
 	gimbal_init(&gimbal_para);
 	for(;;)
 	{
+		const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
 		gimbal_feed_back(&gimbal_para);
 
 		/* VOFA+ 10通道联合遥测 (1kHz，仅由 Gimbal_Task 发送避免抢占 UART6 DMA)：
-		 * tx[0..2]: Yaw 6020  (目标转速, 实际转速, 位置环输出 pos_out)
+		 * tx[0..2]: Yaw 6020  (世界系目标转速rpm, 云台IMU实际转速rpm, 位置环输出 pos_out)
 		 * tx[3..5]: 拨弹 3508 (目标转速, 实际转速, 输出电流)
-		 * tx[6..9]: 摩擦轮x2  (轮1目标转速, 轮1实际转速, 轮2实际转速, 轮1输出电流) */
+		 * tx[6..9]: 双板状态  (云台Yaw deg, 相对角yaw_rel deg, 底盘gyro_z rpm, 状态码 imu*10+fric) */
 		tx[0] = gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].speed_set;
-		tx[1] = (fp32)gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].gimbal_motor_point->speed_rpm;
+		tx[1] = GIMBAL_IMU_YAW_SIGN * up->gimbal_gyro_z * (60.0f / (2.0f * PI));
 		tx[3] = f_TriggerTargetRPM;
 		tx[4] = (fp32)get_trigger_motor_measure_point()->speed_rpm;
 		tx[5] = (fp32)s_TriggerGiveCurrent;
-		tx[6] = FRIC_M1_DIR * f_FricTargetRPM;
-		tx[7] = (fp32)get_shoot_motor_measure_point(0)->speed_rpm;
-		tx[8] = (fp32)get_shoot_motor_measure_point(1)->speed_rpm;
-		tx[9] = (fp32)s_Fric1GiveCurrent;
+		tx[6] = gimbal_para.yaw_angle_ins * (180.0f / PI);
+		tx[7] = gimbal_para.yaw_relatively_angle * (180.0f / PI);
+		tx[8] = gimbal_para.gimbal_ins_gyro_point[2] * (60.0f / (2.0f * PI));
+		tx[9] = (fp32)(up->imu_ready * 10u + up->fric_ready);
 
 		vofa_transmit(tx);
-		
-		if(get_chassis_mode() == CHASSIS_NO_MOVE)
+
+		/* 最高优先级安全保护：下电 / 双板断联 / 云台惯导未校准完成 -> 立即清状态发 0 电流 */
+		if(get_chassis_mode() == CHASSIS_NO_MOVE
+			|| board_rc_is_lost()
+			|| board_imu_is_lost()
+			|| up->safe_stop
+			|| !up->imu_ready)
 		{
 			gimbal_disable(&gimbal_para);
 			CAN_cmd_gimbal(0, 0);
@@ -63,7 +69,6 @@ void Gimbal_Task(void const * argument)
 		CAN_cmd_gimbal(	gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].give_current,
 						gimbal_para.gimbal_motor[1].give_current
 						);
-//				CAN_cmd_gimbal(30000,0);
 		
 		osDelay(1);
 	}
@@ -144,64 +149,49 @@ fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega)
 
 static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point)
 {
-	
-//	fp32 chassis_yaw  = INS_Angle[0];   // rad
-//	fp32 chassis_gyro = INS_Gyro[2];    // rad/s (来自 get_gyro_data_point())get_accel_data_point
+	const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
 
-// 2. 算云台相对底盘角度 (rad, [-PI, PI])
+	// 1. 算云台相对底盘角度 (rad, [-PI, PI])，仅供底盘无头模式与底盘跟随使用
 	uint16_t now_ecd = gimbal_feed_back_point->gimbal_motor[0].gimbal_motor_point->ecd;
 	fp32 yaw_rel = rad_format((fp32)((int32_t)now_ecd - YAW_FRONT_ECD) * ECD_TO_RAD);
 	gimbal_feed_back_point->yaw_relatively_angle = yaw_rel;
-	
-// 3. 合成云台世界系当前角度 (rad, [-PI, PI])
-	fp32 yaw_world_now = rad_format(gimbal_feed_back_point->gimbal_ins_angle_point[0] + YAW_ECD_DIR_SIGN * yaw_rel);
-	gimbal_feed_back_point->yaw_angle_ins = yaw_world_now;
-	
-	
-	
+
+	// 2. 直接采用云台 C 板惯导世界系绝对航向角（彻底绕过同步带间隙/偏心与底盘向心加速度）
+	gimbal_feed_back_point->yaw_angle_ins = rad_format(GIMBAL_IMU_YAW_SIGN * up->gimbal_yaw);
 	gimbal_feed_back_point->gimbal_motor[0].speed_rpm = gimbal_feed_back_point->gimbal_motor[0].gimbal_motor_point->speed_rpm;
-	
 }
 
 static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point)
 {
-	const RC_ctrl_t *rc = gimbal_set_control_point->gimbal_remote_point;
+	const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
 	chassis_mode_e mode = get_chassis_mode();
-	fp32 vyaw = -rc->rc.ch[GIMBAL_YAW_CHANNEL];
-	fp32 vpitch = rc->rc.ch[GIMBAL_PITCH_CHANNEL];
 
 	if(mode == CHASSIS_HEADLESS || mode == CHASSIS_NORMAL || mode == CHASSIS_RECENTER)
 	{
-		// 无头 / 普通 / 回中模式统一：
-		//   云台 yaw 锁定在 IMU 绝对角度（世界系），右摇杆叠加增量
-		//   切入该模式时先对齐当前角度，避免设定值突变导致甩头
+		// 无头 / 普通 / 跟随模式统一：云台 yaw 锁定在云台 IMU 绝对角度（世界系），右摇杆叠加增量
 		if(gimbal_set_control_point->last_mode != mode)
 		{
 			gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
 		}
-		fp32 omega_cmd = gimbal_rc_to_omega(-gimbal_set_control_point->gimbal_remote_point->rc.ch[0], &gimbal_set_control_point->yaw_omega_filt);
+		fp32 omega_cmd = gimbal_rc_to_omega(-up->ch0, &gimbal_set_control_point->yaw_omega_filt);
 		gimbal_set_control_point->yaw_omega_cmd = omega_cmd;
 		gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_set + omega_cmd * YAW_LPF_DT);
-		
-		
-		
+
 		if (omega_cmd != 0.0f)
-{
-    fp32 lead = rad_format(gimbal_set_control_point->yaw_angle_set - gimbal_set_control_point->yaw_angle_ins);
-    if (lead >  LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins + LEAD_LIMIT);
-    else if (lead < -LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins - LEAD_LIMIT);
-}
+		{
+			fp32 lead = rad_format(gimbal_set_control_point->yaw_angle_set - gimbal_set_control_point->yaw_angle_ins);
+			if (lead >  LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins + LEAD_LIMIT);
+			else if (lead < -LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins - LEAD_LIMIT);
+		}
 	}
 	else
 	{
-		// 断电模式：设定值跟随当前值，重新上电时不会突然甩头
 		gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
 		gimbal_set_control_point->yaw_omega_filt = 0.0f;
 		gimbal_set_control_point->yaw_omega_cmd  = 0.0f;
 	}
-	
-	gimbal_set_control_point->last_mode = mode;
 
+	gimbal_set_control_point->last_mode = mode;
 }
 
 
@@ -233,58 +223,32 @@ static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point)
 		
 		
 		
+		const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
+		fp32 rc_ff_rpm = GIMBAL_YAW_RC_FF_GAIN * gimbal_control_loop_point->yaw_omega_cmd * (60.0f / (2.0f * PI));
+
+		/* 云台惯导世界系速度闭环：
+		 * 期望世界系角速度 = 位置环输出 + 摇杆角速度前馈（小陀螺时自然为 0，与底盘天生解耦）；
+		 * 反馈直接用云台 IMU gyro_z（连续浮点 rpm，消除 6020 整数台阶与同步带偏心误差）。 */
+		gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
+			YAW_ECD_DIR_SIGN * (pos_out + rc_ff_rpm);
+		tx[2] = pos_out;
+
+		fp32 gimbal_gyro_rpm = YAW_ECD_DIR_SIGN * GIMBAL_IMU_YAW_SIGN * up->gimbal_gyro_z * (60.0f / (2.0f * PI));
+		fp32 raw_cur = PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
+								gimbal_gyro_rpm,
+								gimbal_control_loop_point->gimbal_motor[0].speed_set);
+
+		/* 底盘陀螺仪纯开环动摩擦力前馈：小陀螺旋转时提前抵消同步带/滑环阻尼，不等云台偏转即可补偿 90% 扰动 */
 		static fp32 gyro_z_filt = 0.0f;
 		gyro_z_filt += GIMBAL_YAW_GYRO_LPF_ALPHA * (gimbal_control_loop_point->gimbal_ins_gyro_point[2] - gyro_z_filt);
-		
 		fp32 gyro_ff = (gyro_z_filt > GIMBAL_YAW_GYRO_DEADZONE || gyro_z_filt < -GIMBAL_YAW_GYRO_DEADZONE) ? gyro_z_filt : 0.0f;
-		
-		fp32 ff_rpm = (GIMBAL_YAW_RC_FF_GAIN * gimbal_control_loop_point->yaw_omega_cmd
-		             - GIMBAL_YAW_GYRO_FF_GAIN * gyro_ff) * (60.0f / (2.0f * PI));
-		
-//fp32 ff_rpm  = (1.2f * gimbal_control_loop_point->yaw_omega_cmd
-//              - 1.6f * gimbal_control_loop_point->gimbal_ins_gyro_point[2]) * (60.0f / (2.0f * PI));
-gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
-    YAW_ECD_DIR_SIGN * (pos_out + ff_rpm);
-		
-		tx[2] = pos_out;
-		
-		
-		
-//		gimbal_control_loop_point->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set =
-//			PID_calc(&gimbal_control_loop_point->gimbal_yaw_position_pid, 0, err);
-	
-
-	// pitch 位置环
-//	gimbal_control_loop_point->gimbal_motor[GIMBAL_PITCH_MOTOR].speed_set =
-//		PID_calc(&gimbal_control_loop_point->gimbal_pitch_position_pid,
-//					gimbal_control_loop_point->pitch_ecd_now,
-//					gimbal_control_loop_point->pitch_ecd_set);
-
-	// 速度环
-	
-//gimbal_control_loop_point->yaw_rpm_filt += 0.4f * ((fp32)gimbal_control_loop_point->gimbal_motor[0].speed_rpm - gimbal_control_loop_point->yaw_rpm_filt);
-//	
-//	gimbal_control_loop_point->gimbal_motor[0].give_current = PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
-//						gimbal_control_loop_point->yaw_rpm_filt,
-//						gimbal_control_loop_point->gimbal_motor[0].speed_set);
-//	for(int i = 0; i < 2; i++)
-//	{
-//		gimbal_control_loop_point->gimbal_motor[i].give_current =
-//			PID_calc(&gimbal_control_loop_point->gimbal_motor[i].speed_pid,
-//						gimbal_control_loop_point->gimbal_motor[i].speed_rpm,
-//						gimbal_control_loop_point->gimbal_motor[i].speed_set);
-//	}
-	fp32 raw_cur = PID_calc(&gimbal_control_loop_point->gimbal_motor[0].speed_pid,
-							gimbal_control_loop_point->gimbal_motor[0].speed_rpm,
-							gimbal_control_loop_point->gimbal_motor[0].speed_set);
-
-	// 纯开环动摩擦力前馈（只依赖 ff_rpm，不走反馈环，避免激发 35Hz 啸叫）：
-	fp32 ff_motor_rpm = YAW_ECD_DIR_SIGN * ff_rpm;
-	fp32 fric_ff = 0.0f;
-	if (ff_motor_rpm > GIMBAL_YAW_FRIC_FF_RAMP_RPM)        fric_ff =  GIMBAL_YAW_FRIC_FF_CUR;
-	else if (ff_motor_rpm < -GIMBAL_YAW_FRIC_FF_RAMP_RPM)  fric_ff = -GIMBAL_YAW_FRIC_FF_CUR;
-	else                                                   fric_ff = (GIMBAL_YAW_FRIC_FF_CUR / GIMBAL_YAW_FRIC_FF_RAMP_RPM) * ff_motor_rpm;
-	raw_cur += fric_ff;
+		fp32 rel_ff_rpm = YAW_ECD_DIR_SIGN * (GIMBAL_YAW_RC_FF_GAIN * gimbal_control_loop_point->yaw_omega_cmd
+		                                    - GIMBAL_YAW_GYRO_FF_GAIN * gyro_ff) * (60.0f / (2.0f * PI));
+		fp32 fric_ff = 0.0f;
+		if (rel_ff_rpm > GIMBAL_YAW_FRIC_FF_RAMP_RPM)        fric_ff =  GIMBAL_YAW_FRIC_FF_CUR;
+		else if (rel_ff_rpm < -GIMBAL_YAW_FRIC_FF_RAMP_RPM)  fric_ff = -GIMBAL_YAW_FRIC_FF_CUR;
+		else                                                 fric_ff = (GIMBAL_YAW_FRIC_FF_CUR / GIMBAL_YAW_FRIC_FF_RAMP_RPM) * rel_ff_rpm;
+		raw_cur += fric_ff;
 
 	// 35Hz 二阶陷波滤波器（系数定义见 Gimbal_Task.h）
 	fp32 notch_cur = GIMBAL_YAW_NOTCH_B0 * raw_cur

@@ -23,6 +23,7 @@
 #include "main.h"
 #include "dm4310_drv.h"
 #include "dm_task.h"
+#include <string.h>
 //#include "detect_task.h"
 
 extern CAN_HandleTypeDef hcan1;
@@ -43,6 +44,7 @@ motor data,  0:chassis motor1 3508;1:chassis motor3 3508;2:chassis motor3 3508;3
 4:yaw云台电机 6020电机; 5:pitch云台电机 6020电机; 6:拨弹电机 2006电机*/
 motor_measure_t motor_chassis[8];
 motor_measure_t motor_gimbal[8];
+static gimbal_board_rx_t gimbal_board_rx = {0};
 
 static CAN_TxHeaderTypeDef  steer_tx_message;
 static uint8_t              steer_can_send_data[8];
@@ -106,7 +108,7 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 			}
 		}
 	}
-	//can2接收
+	//can2接收（双板通信干线：底盘 CAN2 <-> 云台 CAN1）
 	else if(hcan->Instance == hcan2.Instance)
 	{
 
@@ -114,33 +116,31 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
 		{
 			switch (rx_header.StdId)
 			{
-				case CAN_STEER_M1_ID:
-					get_motor_measure(&motor_chassis[4], rx_data);
+				case CAN_UP_TO_DOWN_IMU_ID:
+				{
+					fp32 yaw_val = 0.0f, gz_val = 0.0f;
+					memcpy(&yaw_val, &rx_data[0], 4);
+					memcpy(&gz_val,  &rx_data[4], 4);
+					gimbal_board_rx.gimbal_yaw     = yaw_val;
+					gimbal_board_rx.gimbal_gyro_z  = gz_val;
+					gimbal_board_rx.last_imu_rx_ms = HAL_GetTick();
 					break;
-				case CAN_STEER_M2_ID:
-					get_motor_measure(&motor_chassis[5], rx_data);
+				}
+				case CAN_UP_TO_DOWN_RC_ID:
+				{
+					uint8_t flags = rx_data[6];
+					gimbal_board_rx.ch0        = (int16_t)((uint16_t)rx_data[0] << 8 | rx_data[1]);
+					gimbal_board_rx.ch2        = (int16_t)((uint16_t)rx_data[2] << 8 | rx_data[3]);
+					gimbal_board_rx.ch3        = (int16_t)((uint16_t)rx_data[4] << 8 | rx_data[5]);
+					gimbal_board_rx.safe_stop  = (flags & UP_FLAG_SAFE_STOP_BIT) ? 1u : 0u;
+					gimbal_board_rx.s0         = (uint8_t)((flags >> UP_FLAG_S0_SHIFT) & 0x03u);
+					gimbal_board_rx.s1         = (uint8_t)((flags >> UP_FLAG_S1_SHIFT) & 0x03u);
+					gimbal_board_rx.imu_ready  = (flags & UP_FLAG_IMU_READY_BIT) ? 1u : 0u;
+					gimbal_board_rx.fric_ready = (flags & UP_FLAG_FRIC_READY_BIT) ? 1u : 0u;
+					gimbal_board_rx.seq        = rx_data[7];
+					gimbal_board_rx.last_rc_rx_ms = HAL_GetTick();
 					break;
-				case CAN_STEER_M3_ID:
-					get_motor_measure(&motor_chassis[6], rx_data);
-					break;
-				case CAN_STEER_M4_ID:
-					get_motor_measure(&motor_chassis[7], rx_data);
-					break;
-				case CAN_TRIGGER_ID:
-					get_motor_measure(&motor_gimbal[2], rx_data);
-					break;
-				case CAN_FRIC_LEFT:
-					get_motor_measure(&motor_gimbal[3], rx_data);
-					break;
-				case CAN_FRIC_RIGHT:
-					get_motor_measure(&motor_gimbal[4], rx_data);
-					break;
-				case 0x12:  // 4340 的 MST_ID
-						dm4310_fbdata(&dm_motor_4340, rx_data);
-					break;
-				case 0x11:  // 4310 的 MST_ID
-						dm4310_fbdata(&dm_motor_4310, rx_data);
-					break;
+				}
 				default:
 					break;
 			}
@@ -413,5 +413,24 @@ void f_TransmitCMDtoG431(bool b_RClost, uint8_t us_ServoAngle1, uint8_t us_Servo
     HAL_CAN_AddTxMessage(&CHASSIS_CAN, &chassis_tx_message, chassis_can_send_data, &send_mail_box);
 	
 	
+}
+
+const gimbal_board_rx_t *get_gimbal_board_rx_point(void)
+{
+    return &gimbal_board_rx;
+}
+
+uint8_t board_rc_is_lost(void)
+{
+    if (gimbal_board_rx.last_rc_rx_ms == 0)
+        return 1;
+    return (HAL_GetTick() - gimbal_board_rx.last_rc_rx_ms) > BOARD_RC_TIMEOUT_MS;
+}
+
+uint8_t board_imu_is_lost(void)
+{
+    if (gimbal_board_rx.last_imu_rx_ms == 0)
+        return 1;
+    return (HAL_GetTick() - gimbal_board_rx.last_imu_rx_ms) > BOARD_IMU_TIMEOUT_MS;
 }
 

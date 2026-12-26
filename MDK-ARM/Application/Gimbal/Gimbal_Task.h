@@ -18,7 +18,7 @@
  *----------------------------------------------------------------------------*/
 // yaw 速度环
 #define GIMBAL_YAW_SPEED_KP				320.0f // 配合 35Hz 陷波 + 18Hz 二阶低通，高刚度低滞后且高频静音
-#define GIMBAL_YAW_SPEED_KI				0.4f   // 在 KP=320 下转折频率仅 0.2Hz，补满静刚度、压 0 稳态偏置且不超调
+#define GIMBAL_YAW_SPEED_KI				0.0f   // 云台 IMU 闭环先去积分，消除左右调 Yaw 松手超调惯性
 #define GIMBAL_YAW_SPEED_KD				0.0f			//kd2.5
 #define GIMBAL_YAW_SPEED_MAX_OUT		16000.0f  //16384
 #define GIMBAL_YAW_SPEED_MAX_IOUT		2500.0f
@@ -31,9 +31,9 @@
 #define GIMBAL_PITCH_SPEED_MAX_IOUT		5000.0f
 
 // yaw 位置环：
-#define GIMBAL_YAW_POSITION_KP			240.0f // 配合高刚度内环 (SPEED_KP=320)，进一步压小陀螺波动至 ~±1.2°
-#define GIMBAL_YAW_POSITION_KI			0.0f   // 纯双 P 防积分饱和；若需静止抗推可微加 0.05~0.15
-#define GIMBAL_YAW_POSITION_KD			0.5f
+#define GIMBAL_YAW_POSITION_KP			150.0f // 适配云台 IMU 闭环，消除左右转松手超调
+#define GIMBAL_YAW_POSITION_KI			0.0f   // 纯 PD 防积分饱和
+#define GIMBAL_YAW_POSITION_KD			4.0f   // 云台 IMU 角度平滑，加位置环 D 阻尼刹车干脆
 #define GIMBAL_YAW_POSITION_MAX_OUT		300.0f
 #define GIMBAL_YAW_POSITION_MAX_IOUT	25.0f
 
@@ -62,6 +62,7 @@
 
 #define YAW_FRONT_ECD               194                     // 枪口对准车头正前方时的 6020 编码器值
 #define YAW_ECD_DIR_SIGN            1.0f                    // 顺时针转云台 ecd 减小填 1.0f，增大填 -1.0f
+#define GIMBAL_IMU_YAW_SIGN         1.0f                    // 云台 IMU Yaw 方向符号（若闭环反向跑飞改为 -1.0f）
 #define ECD_TO_RAD                  (2.0f * PI / 8192.0f)   // 编码器值转弧度系数
 #define LEAD_LIMIT                  0.2f                    // 推杆目标超前角限幅 (rad，约 ±11.5°)
 
