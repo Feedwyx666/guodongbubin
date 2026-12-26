@@ -1,6 +1,15 @@
 # 果冻步兵 (`guodongbubin`) 双 C 板电控固件
 
-基于两块 **RoboMaster 开发板 C 型 (STM32F407IGH6)** 的步兵机器人双板电控系统（底盘工程 `guodongbubin` + 云台工程 `guodongbubin--up`），采用 **STM32CubeMX + HAL + FreeRTOS** 架构，**Keil MDK-ARM (AC5)** 编译开发。
+基于两块 **RoboMaster 开发板 C 型 (STM32F407IGH6)** 的步兵机器人双板电控单仓工程（Monorepo），采用 **STM32CubeMX + HAL + FreeRTOS** 架构，**Keil MDK-ARM (AC5)** 编译开发：
+
+```text
+guodongbubin/
+├── chassis/            ← 底盘 C 板工程 (底盘麦轮 + Yaw 6020 闭环 + 拨弹 3508 + VOFA+)
+├── gimbal/             ← 云台 C 板工程 (DR16 接收机 + 云台 BMI088 惯导 + 摩擦轮 + 达妙双关节)
+├── README.md           ← 架构总览与双板协议
+├── CONTROL_GUIDE.md    ← 详细补偿原理与全参数手册
+└── *.tabviews.json     ← VOFA+ 波形布局文件
+```
 
 ---
 
@@ -31,7 +40,7 @@
 
 ## 二、核心架构：围绕 Yaw GM6020 的双板惯导绝对自稳控制
 
-本车 Yaw 轴采用 **GM6020 经 1:1 同步带驱动大惯量云台（含两颗达妙 + 摩擦轮）**，是典型的大惯量、柔性传动、非同位控制对象。现行方案围绕 GM6020 构建了以下闭环框架（代码位于 [Gimbal_Task.h](MDK-ARM/Application/Gimbal/Gimbal_Task.h) 与 [Gimbal_Task.c](MDK-ARM/Application/Gimbal/Gimbal_Task.c)）：
+本车 Yaw 轴采用 **GM6020 经 1:1 同步带驱动大惯量云台（含两颗达妙 + 摩擦轮）**，是典型的大惯量、柔性传动、非同位控制对象。现行方案围绕 GM6020 构建了以下闭环框架（代码位于 [Gimbal_Task.h](chassis/MDK-ARM/Application/Gimbal/Gimbal_Task.h) 与 [Gimbal_Task.c](chassis/MDK-ARM/Application/Gimbal/Gimbal_Task.c)，云台侧发送见 [gimbal/Gimbal_Task.c](gimbal/MDK-ARM/Application/Gimbal/Gimbal_Task.c)）：
 
 ```mermaid
 flowchart LR
@@ -94,6 +103,6 @@ flowchart LR
 ## 四、详细手册与编译
 
 - 完整前馈/补偿原理、全模块变量与宏参数字典见：**[CONTROL_GUIDE.md](CONTROL_GUIDE.md)**。
-- 使用 **Keil MDK-ARM (V5 / ARM Compiler 5.06)** 分别编译烧录：
-  - 底盘 C 板：`E:\RobotMaster\guodongbubin\MDK-ARM\chassis_task.uvprojx`
-  - 云台 C 板：`E:\RobotMaster\guodongbubin--up\MDK-ARM\chassis_task.uvprojx`
+- 使用 **Keil MDK-ARM (V5 / ARM Compiler 5.06)** 分别打开以下两个工程编译烧录：
+  - **底盘 C 板**：`chassis/MDK-ARM/chassis_task.uvprojx`
+  - **云台 C 板**：`gimbal/MDK-ARM/chassis_task.uvprojx`
