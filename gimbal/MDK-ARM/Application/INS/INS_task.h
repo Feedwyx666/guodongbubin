@@ -89,10 +89,21 @@
     {0.0f, 1.0f, 0.0f},                     \
     {0.0f, 0.0f, 1.0f}
 
-/* 开机静止陀螺仪零漂自动校准采样次数 (1kHz -> 1500 = 1.5s) */
-#define INS_GYRO_CALI_SAMPLES     1500u
+/* BMI088 恒温闭环目标温度 (°C) */
+#define INS_TARGET_TEMP_C          40.0f
+
+/* 开机静止陀螺仪零漂自动校准参数 (1kHz -> 1500 = 1.5s 连续静止窗口) */
+#define INS_GYRO_CALI_SAMPLES      1500u
+#define INS_CALI_GYRO_ABS_MAX      0.25f     // 原始角速度绝对值上限 (rad/s)，超限判运动中
+#define INS_CALI_MOTION_DELTA_RADS 0.06f     // 窗口内角速度波动门限 (rad/s)，晃动即重采
+#define INS_CALI_MAX_WAIT_TICKS    6000u     // 最长等待兜底时间 (ms)，防止持续震动永久卡死
+
+/* 抗线性加速度/向心加速度门控阈值（超限时屏蔽加速度计修正，防止急启停与偏心小陀螺拉歪重力向量） */
+#define INS_ACCEL_NORM_SQ_MIN      70.0f     // 加速度模长平方下限 (m^2/s^4，约 8.37 m/s^2)
+#define INS_ACCEL_NORM_SQ_MAX      125.0f    // 加速度模长平方上限 (m^2/s^4，约 11.18 m/s^2)
 
 extern uint8_t get_INS_cali_done(void);
+extern fp32 get_INS_world_yaw_gyro(void);
 
 /**
   * @brief          imu task, init bmi088, ist8310, calculate the euler angle

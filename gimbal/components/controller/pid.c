@@ -1,17 +1,7 @@
 /**
   ****************************(C) COPYRIGHT 2019 DJI****************************
   * @file       pid.c/h
-  * @brief      pidÊµÏÖº¯Êý£¬°üÀ¨³õÊ¼»¯£¬PID¼ÆËãº¯Êý£¬
-  * @note       
-  * @history
-  *  Version    Date            Author          Modification
-  *  V1.0.0     Dec-26-2018     RM              1. Íê³É
-  *
-  @verbatim
-  ==============================================================================
-
-  ==============================================================================
-  @endverbatim
+  * @brief      PID æŽ§åˆ¶å™¨å®žçŽ°ï¼ˆå«æŠ—ç§¯åˆ†é¥±å’Œ Clampingã€å¾®åˆ†å…ˆè¡Œä¸Žä¸€é˜¶ä¸å®Œå…¨å¾®åˆ†æ»¤æ³¢æ‰©å±•ï¼‰
   ****************************(C) COPYRIGHT 2019 DJI****************************
   */
 
@@ -30,26 +20,6 @@
         }                      \
     }
 
-/**
-  * @brief          pid struct data init
-  * @param[out]     pid: PID struct data point
-  * @param[in]      mode: PID_POSITION: normal pid
-  *                 PID_DELTA: delta pid
-  * @param[in]      PID: 0: kp, 1: ki, 2:kd
-  * @param[in]      max_out: pid max out
-  * @param[in]      max_iout: pid max iout
-  * @retval         none
-  */
-/**
-  * @brief          pid struct data init
-  * @param[out]     pid: PID½á¹¹Êý¾ÝÖ¸Õë
-  * @param[in]      mode: PID_POSITION:ÆÕÍ¨PID
-  *                 PID_DELTA: ²î·ÖPID
-  * @param[in]      PID: 0: kp, 1: ki, 2:kd
-  * @param[in]      max_out: pid×î´óÊä³ö
-  * @param[in]      max_iout: pid×î´ó»ý·ÖÊä³ö
-  * @retval         none
-  */
 void PID_init(pid_type_def *pid, uint8_t mode, const fp32 PID[3], fp32 max_out, fp32 max_iout)
 {
     if (pid == NULL || PID == NULL)
@@ -63,23 +33,12 @@ void PID_init(pid_type_def *pid, uint8_t mode, const fp32 PID[3], fp32 max_out, 
     pid->max_out = max_out;
     pid->max_iout = max_iout;
     pid->Dbuf[0] = pid->Dbuf[1] = pid->Dbuf[2] = 0.0f;
-    pid->error[0] = pid->error[1] = pid->error[2] = pid->Pout = pid->Iout = pid->Dout = pid->out = 0.0f;
+    pid->error[0] = pid->error[1] = pid->error[2] = 0.0f;
+    pid->Pout = pid->Iout = pid->Dout = pid->out = 0.0f;
+    pid->set = pid->fdb = pid->last_fdb = pid->d_filt = 0.0f;
+    pid->inited = 0u;
 }
 
-/**
-  * @brief          pid calculate 
-  * @param[out]     pid: PID struct data point
-  * @param[in]      ref: feedback data 
-  * @param[in]      set: set point
-  * @retval         pid out
-  */
-/**
-  * @brief          pid¼ÆËã
-  * @param[out]     pid: PID½á¹¹Êý¾ÝÖ¸Õë
-  * @param[in]      ref: ·´À¡Êý¾Ý
-  * @param[in]      set: Éè¶¨Öµ
-  * @retval         pidÊä³ö
-  */
 fp32 PID_calc(pid_type_def *pid, fp32 ref, fp32 set)
 {
     if (pid == NULL)
@@ -92,17 +51,28 @@ fp32 PID_calc(pid_type_def *pid, fp32 ref, fp32 set)
     pid->set = set;
     pid->fdb = ref;
     pid->error[0] = set - ref;
+
     if (pid->mode == PID_POSITION)
     {
         pid->Pout = pid->Kp * pid->error[0];
-        pid->Iout += pid->Ki * pid->error[0];
         pid->Dbuf[2] = pid->Dbuf[1];
         pid->Dbuf[1] = pid->Dbuf[0];
-        pid->Dbuf[0] = (pid->error[0] - pid->error[1]);
+        pid->Dbuf[0] = pid->inited ? (pid->error[0] - pid->error[1]) : 0.0f;
         pid->Dout = pid->Kd * pid->Dbuf[0];
-        LimitMax(pid->Iout, pid->max_iout);
+
+        /* é‡é™å‰Šå¼±ç§¯åˆ†ï¼ˆConditional Anti-Windupï¼‰ï¼šè¾“å‡ºå·²åŒå‘é¥±å’Œæ—¶æš‚åœæ­£å‘ç´¯ç§¯ */
+        fp32 pre_out = pid->Pout + pid->Iout + pid->Dout;
+        if (!((pre_out >= pid->max_out && pid->error[0] > 0.0f) ||
+              (pre_out <= -pid->max_out && pid->error[0] < 0.0f)))
+        {
+            pid->Iout += pid->Ki * pid->error[0];
+            LimitMax(pid->Iout, pid->max_iout);
+        }
+
         pid->out = pid->Pout + pid->Iout + pid->Dout;
         LimitMax(pid->out, pid->max_out);
+        pid->last_fdb = ref;
+        pid->inited = 1u;
     }
     else if (pid->mode == PID_DELTA)
     {
@@ -114,20 +84,54 @@ fp32 PID_calc(pid_type_def *pid, fp32 ref, fp32 set)
         pid->Dout = pid->Kd * pid->Dbuf[0];
         pid->out += pid->Pout + pid->Iout + pid->Dout;
         LimitMax(pid->out, pid->max_out);
+        pid->last_fdb = ref;
+        pid->inited = 1u;
     }
     return pid->out;
 }
 
-/**
-  * @brief          pid out clear
-  * @param[out]     pid: PID struct data point
-  * @retval         none
-  */
-/**
-  * @brief          pid Êä³öÇå³ý
-  * @param[out]     pid: PID½á¹¹Êý¾ÝÖ¸Õë
-  * @retval         none
-  */
+fp32 PID_calc_meas_d(pid_type_def *pid, fp32 ref, fp32 set, fp32 d_lpf_alpha)
+{
+    if (pid == NULL)
+    {
+        return 0.0f;
+    }
+    if (d_lpf_alpha <= 0.0f || d_lpf_alpha > 1.0f)
+    {
+        d_lpf_alpha = 1.0f;
+    }
+
+    pid->error[2] = pid->error[1];
+    pid->error[1] = pid->error[0];
+    pid->set = set;
+    pid->fdb = ref;
+    pid->error[0] = set - ref;
+
+    pid->Pout = pid->Kp * pid->error[0];
+
+    fp32 d_raw = pid->inited ? -(ref - pid->last_fdb) : 0.0f;
+    pid->d_filt += d_lpf_alpha * (d_raw - pid->d_filt);
+    pid->Dbuf[2] = pid->Dbuf[1];
+    pid->Dbuf[1] = pid->Dbuf[0];
+    pid->Dbuf[0] = pid->d_filt;
+    pid->Dout = pid->Kd * pid->d_filt;
+
+    fp32 pre_out = pid->Pout + pid->Iout + pid->Dout;
+    if (!((pre_out >= pid->max_out && pid->error[0] > 0.0f) ||
+          (pre_out <= -pid->max_out && pid->error[0] < 0.0f)))
+    {
+        pid->Iout += pid->Ki * pid->error[0];
+        LimitMax(pid->Iout, pid->max_iout);
+    }
+
+    pid->out = pid->Pout + pid->Iout + pid->Dout;
+    LimitMax(pid->out, pid->max_out);
+
+    pid->last_fdb = ref;
+    pid->inited = 1u;
+    return pid->out;
+}
+
 void PID_clear(pid_type_def *pid)
 {
     if (pid == NULL)
@@ -138,5 +142,6 @@ void PID_clear(pid_type_def *pid)
     pid->error[0] = pid->error[1] = pid->error[2] = 0.0f;
     pid->Dbuf[0] = pid->Dbuf[1] = pid->Dbuf[2] = 0.0f;
     pid->out = pid->Pout = pid->Iout = pid->Dout = 0.0f;
-    pid->fdb = pid->set = 0.0f;
+    pid->fdb = pid->set = pid->last_fdb = pid->d_filt = 0.0f;
+    pid->inited = 0u;
 }

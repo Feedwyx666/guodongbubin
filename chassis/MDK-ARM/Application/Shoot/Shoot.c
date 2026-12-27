@@ -15,7 +15,7 @@ uint8_t us_LoadNumber = 0;
 uint8_t us_CH3cnt = 0, us_ButtonCnt = 0;
 uint8_t us_IDLEcnt = 0;
 
-/* 摩擦轮（CAN2 ID 1 / ID 2）与拨弹（CAN1 ID 6）状态及控制变量 */
+/* 摩擦轮（云台 CAN2）与拨弹（底盘 CAN1 ID 6）状态及控制变量 */
 volatile bool b_FricStatus = false;
 volatile bool b_TriggerStatus = false;
 volatile trigger_state_e e_TriggerState = TRIGGER_STATE_IDLE;
@@ -55,35 +55,7 @@ void f_Servo_Reload(void);
 
 extern TIM_HandleTypeDef htim4;
 
-void Buzzer_Music_Init(void)
-{
-    __HAL_TIM_SET_PRESCALER(&htim4, 83);
-    HAL_TIM_GenerateEvent(&htim4, TIM_EVENTSOURCE_UPDATE);
-}
-
-void Buzzer_Play(uint16_t freq, uint16_t dur_ms)
-{
-    if (freq == 0) {
-        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
-    } else {
-        uint32_t arr = 1000000UL / freq - 1;
-        __HAL_TIM_SET_COUNTER(&htim4, 0);
-        __HAL_TIM_SET_AUTORELOAD(&htim4, arr);
-        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 2);
-    }
-    osDelay(dur_ms);
-}
-
 typedef struct { uint16_t freq; uint16_t dur; } Note_t;
-
-const Note_t Twinkle[] = {
-    {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
-    {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
-    {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
-    {SOL,400},{SOL,400},{FA,400},{FA,400},{MI,400},{MI,400},{RE,800},
-    {DO,400},{DO,400},{SOL,400},{SOL,400},{LA,400},{LA,400},{SOL,800},
-    {FA,400},{FA,400},{MI,400},{MI,400},{RE,400},{RE,400},{DO,800},
-};
 
 const Note_t VexStart[] = {
     {SOL,150},{SOL,150},{SOL,150},{DO_H,500},
@@ -96,13 +68,71 @@ const Note_t VexStart[] = {
     {REST,400},
 };
 
-void Music_Play(const Note_t *song, uint16_t len)
+/* 非阻塞开机提示音状态机：避免原阻塞 3.5s 期间拨弹电机失去 0 电流持续守护 */
+static uint16_t s_music_idx = 0;
+static uint16_t s_music_rem_ms = 0;
+static uint8_t  s_music_gap = 0;
+static uint8_t  s_music_playing = 0;
+
+static void buzzer_set_freq(uint16_t freq)
 {
-    for (uint16_t i = 0; i < len; i++) {
-        Buzzer_Play(song[i].freq, song[i].dur);
-        Buzzer_Play(REST, 20);
+    if (freq == 0u)
+    {
+        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0u);
     }
-    __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, 0);
+    else
+    {
+        uint32_t arr = 1000000UL / (uint32_t)freq - 1UL;
+        __HAL_TIM_SET_COUNTER(&htim4, 0u);
+        __HAL_TIM_SET_AUTORELOAD(&htim4, arr);
+        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 2UL);
+    }
+}
+
+void Buzzer_Music_Init(void)
+{
+    __HAL_TIM_SET_PRESCALER(&htim4, 83u);
+    HAL_TIM_GenerateEvent(&htim4, TIM_EVENTSOURCE_UPDATE);
+    HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3);
+    s_music_idx = 0u;
+    s_music_gap = 0u;
+    s_music_playing = 1u;
+    s_music_rem_ms = VexStart[0].dur;
+    buzzer_set_freq(VexStart[0].freq);
+}
+
+static void Buzzer_Music_Tick_1ms(void)
+{
+    if (!s_music_playing)
+    {
+        return;
+    }
+    if (s_music_rem_ms > 1u)
+    {
+        s_music_rem_ms--;
+        return;
+    }
+    if (!s_music_gap)
+    {
+        s_music_gap = 1u;
+        s_music_rem_ms = 20u;
+        buzzer_set_freq(REST);
+    }
+    else
+    {
+        s_music_gap = 0u;
+        s_music_idx++;
+        if (s_music_idx >= (uint16_t)(sizeof(VexStart) / sizeof(VexStart[0])))
+        {
+            s_music_playing = 0u;
+            buzzer_set_freq(REST);
+        }
+        else
+        {
+            s_music_rem_ms = VexStart[s_music_idx].dur;
+            buzzer_set_freq(VexStart[s_music_idx].freq);
+        }
+    }
 }
 
 static void trigger_reset_state(void)
@@ -147,30 +177,48 @@ void Shoot_Task(void const * argument)
     (void)argument;
     shoot_motor_init();
     Buzzer_Music_Init();
-    Music_Play(VexStart, sizeof(VexStart) / sizeof(VexStart[0]));
+
+    uint32_t prev_wake_tick = osKernelSysTick();
 
     for (;;)
     {
         int16_t cur_trigger = 0;
-        const gimbal_board_rx_t *up = get_gimbal_board_rx_point();
+        gimbal_board_rx_t up_snap;
+
+        Buzzer_Music_Tick_1ms();
+        get_gimbal_board_rx_snapshot(&up_snap);
 
         /* 最高优先级：双板通信断联、云台急停/遥控失联 -> 立即断拨弹电流 */
         if (board_rc_is_lost()
-            || up->safe_stop
-            || up->s0 == RC_SW_DOWN)
+            || up_snap.safe_stop
+            || up_snap.s0 == RC_SW_DOWN)
         {
             shoot_force_stop();
         }
-        else if (!up->fric_ready)
+        else if (!up_snap.fric_ready)
         {
-            /* 云台摩擦轮未启动满 0.5s 或已松手关闭 -> 立即停拨弹并复位堵转状态 */
+            /* 云台摩擦轮未达标就绪或已松手关闭 -> 立即停拨弹并复位堵转状态 */
             b_FricStatus = false;
             trigger_reset_state();
             CAN_cmd_trigger(0);
         }
+        else if (!motor_is_online(pm_TriggerMotor, MOTOR_OFFLINE_TIMEOUT_MS))
+        {
+            /* 拨弹电机掉线保护：清零电流与积分，避免静止旧转速误判为连续堵转锁死或重连瞬间满电流暴冲 */
+            b_FricStatus = true;
+            b_TriggerStatus = false;
+            e_TriggerState = TRIGGER_STATE_IDLE;
+            f_TriggerTargetRPM = 0.0f;
+            s_TriggerGiveCurrent = 0;
+            ui_TriggerStallMs = 0;
+            ui_TriggerRevMs = 0;
+            ui_TriggerNormalMs = 0;
+            PID_clear(&trigger_pid);
+            CAN_cmd_trigger(0);
+        }
         else
         {
-            /* 云台摩擦轮已就绪 (fric_ready == 1)，启动 CAN1 ID 6 拨弹 + 堵转自动退弹 */
+            /* 云台摩擦轮已就绪且拨弹电机在线，启动 CAN1 ID 6 拨弹 + 堵转自动退弹 */
             b_FricStatus = true;
 
             if (e_TriggerState == TRIGGER_STATE_IDLE)
@@ -267,6 +315,6 @@ void Shoot_Task(void const * argument)
             CAN_cmd_trigger(cur_trigger);
         }
 
-        osDelay(SHOOT_TASK_PERIOD_MS);
+        osDelayUntil(&prev_wake_tick, SHOOT_TASK_PERIOD_MS);
     }
 }

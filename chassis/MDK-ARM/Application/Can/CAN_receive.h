@@ -42,15 +42,17 @@
 #define UP_FLAG_S0_SHIFT        1u         // 2bit: 右拨杆 s[0] (0~3)
 #define UP_FLAG_S1_SHIFT        3u         // 2bit: 左拨杆 s[1] (0~3)
 #define UP_FLAG_IMU_READY_BIT   (1u << 5)  // 1: 云台惯导零漂校准完成
-#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 云台摩擦轮启动满 0.5s，允许底盘拨弹
+#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 云台摩擦轮转速达标就绪，允许底盘拨弹
+#define UP_FLAG_DM_FOLDED_BIT   (1u << 7)  // 1: 达妙处于折叠/升降过渡态（非顶位锁定），用于云台惯量增益调度
 
-#define BOARD_RC_TIMEOUT_MS     100u    // 超过 100ms 未收到云台 0x302 判双板断联
+#define BOARD_RC_TIMEOUT_MS     100u    // 超过 100ms 未收到有效云台 0x302 判双板断联
 #define BOARD_IMU_TIMEOUT_MS    50u     // 超过 50ms 未收到云台 0x301 判云台惯导断联
+#define MOTOR_OFFLINE_TIMEOUT_MS 100u   // CAN 电机反馈超时判离线阈值 (ms)
 
 typedef struct
 {
     fp32     gimbal_yaw;       // 云台世界系绝对航向角 (rad)
-    fp32     gimbal_gyro_z;    // 云台世界系 Z 轴角速度 (rad/s)
+    fp32     gimbal_gyro_z;    // 云台世界系 Z 轴角速度 (rad/s，已按姿态四元数投影至世界竖直轴)
     int16_t  ch0;              // 右摇杆横向 (Yaw)
     int16_t  ch2;              // 左摇杆横向
     int16_t  ch3;              // 左摇杆纵向
@@ -58,10 +60,11 @@ typedef struct
     uint8_t  s1;               // 左拨杆
     uint8_t  safe_stop;        // 1: 云台端急停或遥控失联
     uint8_t  imu_ready;        // 1: 云台惯导零漂校准完成
-    uint8_t  fric_ready;       // 1: 云台摩擦轮已就绪，允许拨弹
+    uint8_t  fric_ready;       // 1: 云台摩擦轮已达速就绪，允许拨弹
+    uint8_t  dm_folded;        // 1: 达妙处于折叠或升降途中（非顶位）
     uint8_t  seq;              // 心跳序号
     uint32_t last_imu_rx_ms;   // 最近一次收到 0x301 的时刻 (ms)
-    uint32_t last_rc_rx_ms;    // 最近一次收到 0x302 的时刻 (ms)
+    uint32_t last_rc_rx_ms;    // 最近一次收到有效心跳 0x302 的时刻 (ms)
 } gimbal_board_rx_t;
 
 /* CAN send and receive ID */
@@ -103,6 +106,7 @@ typedef struct
     int16_t given_current;
     uint8_t temperate;
     int16_t last_ecd;
+    uint32_t last_rx_ms;
 } motor_measure_t;
 
 
@@ -243,8 +247,10 @@ extern const motor_measure_t *get_trigger_motor_measure_point(void);
 
 
 extern void f_TransmitCMDtoG431(bool b_RClost, uint8_t us_ServoAngle1, uint8_t us_ServoAngle2, uint8_t us_ServoAngle3, uint16_t ui_SetFricRPM, uint16_t ui_SetZDTPosition);
-extern const gimbal_board_rx_t *get_gimbal_board_rx_point(void);
+extern const volatile gimbal_board_rx_t *get_gimbal_board_rx_point(void);
+extern void get_gimbal_board_rx_snapshot(gimbal_board_rx_t *dst);
 extern uint8_t board_rc_is_lost(void);
 extern uint8_t board_imu_is_lost(void);
+extern uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms);
 
 #endif

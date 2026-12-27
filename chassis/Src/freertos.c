@@ -128,8 +128,9 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
+  /* 实时控制优先级体系：姿态解算(Realtime) > 云台1kHz闭环(High) > 底盘运动控制(AboveNormal) > 拨弹控制(Normal) > 空闲测试(Low) */
   /* definition and creation of test */
-  osThreadDef(test, test_task, osPriorityNormal, 0, 128);
+  osThreadDef(test, test_task, osPriorityLow, 0, 128);
   testHandle = osThreadCreate(osThread(test), NULL);
 
   /* definition and creation of Motor */
@@ -137,19 +138,19 @@ void MX_FREERTOS_Init(void) {
   MotorHandle = osThreadCreate(osThread(Motor), NULL);
 
   /* definition and creation of Shoot */
-  osThreadDef(Shoot, Shoot_Task, osPriorityHigh, 0, 256);
+  osThreadDef(Shoot, Shoot_Task, osPriorityNormal, 0, 256);
   ShootHandle = osThreadCreate(osThread(Shoot), NULL);
 
   /* definition and creation of Gimbal */
-  osThreadDef(Gimbal, Gimbal_Task, osPriorityNormal, 0, 256);
+  osThreadDef(Gimbal, Gimbal_Task, osPriorityHigh, 0, 512);
   GimbalHandle = osThreadCreate(osThread(Gimbal), NULL);
 
   /* definition and creation of INS */
-  osThreadDef(INS, INS_task, osPriorityNormal, 0, 256);
+  osThreadDef(INS, INS_task, osPriorityRealtime, 0, 512);
   INSHandle = osThreadCreate(osThread(INS), NULL);
 
   /* definition and creation of DM_Motor */
-  osThreadDef(DM_Motor, DM_Motor_Task, osPriorityNormal, 0, 256);
+  osThreadDef(DM_Motor, DM_Motor_Task, osPriorityLow, 0, 128);
   DM_MotorHandle = osThreadCreate(osThread(DM_Motor), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
@@ -172,8 +173,7 @@ __weak void test_task(void const * argument)
   /* Infinite loop */
   for(;;)
   {
-	  
-    osDelay(1);
+    osDelay(100);
   }
   /* USER CODE END test_task */
 }

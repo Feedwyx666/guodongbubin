@@ -16,7 +16,7 @@
 #define SHOOT_TASK_PERIOD_MS    1u
 
 /* 摩擦轮控制参数（CAN2 ID 1 & ID 2，对应 0x201 / 0x202，发帧 0x200） */
-#define FRIC_TARGET_RPM         1000.0f     // 摩擦轮目标转速 (rpm)，可按实际弹速调整
+#define FRIC_TARGET_RPM         7000.0f     // 摩擦轮目标转速 (rpm)，与云台板保持一致
 #define FRIC_RAMP_STEP_RPM      20.0f       // 软启动斜坡步进 (rpm / 1ms，约 0.45s 加速到 9000rpm)
 #define FRIC_M1_DIR             (1.0f)      // CAN2 ID 1 旋转方向（反向可改为 -1.0f）
 #define FRIC_M2_DIR             (-1.0f)     // CAN2 ID 2 旋转方向（与 ID 1 相反）

@@ -41,7 +41,10 @@
 #define UP_FLAG_S0_SHIFT        1u         // 2bit: 右拨杆 s[0] (0~3)
 #define UP_FLAG_S1_SHIFT        3u         // 2bit: 左拨杆 s[1] (0~3)
 #define UP_FLAG_IMU_READY_BIT   (1u << 5)  // 1: 云台惯导零漂校准完成
-#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 摩擦轮启动满 0.5s，允许底盘拨弹
+#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 摩擦轮闭环转速达标，允许底盘拨弹
+#define UP_FLAG_DM_FOLDED_BIT   (1u << 7)  // 1: 达妙处于折叠/升降过渡态（非顶位锁定）
+
+#define MOTOR_OFFLINE_TIMEOUT_MS 100u      // CAN 电机反馈超时判离线阈值 (ms)
 
 /* CAN send and receive ID */
 typedef enum
@@ -81,6 +84,7 @@ typedef struct
     int16_t given_current;
     uint8_t temperate;
     int16_t last_ecd;
+    uint32_t last_rx_ms;
 } motor_measure_t;
 
 
@@ -221,5 +225,6 @@ extern const motor_measure_t *get_shoot_motor_measure_point(uint8_t i);
 extern void f_TransmitCMDtoG431(bool b_RClost, uint8_t us_ServoAngle1, uint8_t us_ServoAngle2, uint8_t us_ServoAngle3, uint16_t ui_SetFricRPM, uint16_t ui_SetZDTPosition);
 extern void CAN_send_gimbal_imu(fp32 yaw_rad, fp32 gyro_z_rads);
 extern void CAN_send_gimbal_rc_state(int16_t ch0, int16_t ch2, int16_t ch3, uint8_t flags, uint8_t seq);
+extern uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms);
 
 #endif

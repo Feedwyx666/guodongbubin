@@ -157,7 +157,8 @@ extern uint8_t RC_data_is_error(void);
 //
 //   用法：USART3 中断里每收到一帧合法数据就调用 rc_mark_alive()；
 //         控制任务里用 rc_is_lost() 判断（它内部按 ms 判定）。
-#define RC_LOST_TIMEOUT_MS   100u   // 超过这么久没收到帧 = 失联
+#define RC_LOST_TIMEOUT_MS      100u   // 超过这么久没收到帧 = 失联
+#define RC_CHANNAL_ERROR_VALUE  700    // 摇杆通道原始值合法上限（超出判数据出错）
 
 extern volatile uint32_t rc_last_rx_ms;   // 最近一次收到合法遥控帧的时刻(ms)
 

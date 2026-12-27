@@ -1,22 +1,13 @@
 /**
-  ****************************(C) COPYRIGHT 2016 DJI****************************
+  ****************************(C) COPYRIGHT 2019 DJI****************************
   * @file       pid.c/h
-  * @brief      pidÊµÏÖº¯Êı£¬°üÀ¨³õÊ¼»¯£¬PID¼ÆËãº¯Êı£¬
-  * @note       
-  * @history
-  *  Version    Date            Author          Modification
-  *  V1.0.0     Dec-26-2018     RM              1. Íê³É
-  *
-  @verbatim
-  ==============================================================================
-
-  ==============================================================================
-  @endverbatim
-  ****************************(C) COPYRIGHT 2016 DJI****************************
+  * @brief      PID æ§åˆ¶å™¨å®ç°ï¼ˆå«æŠ—ç§¯åˆ†é¥±å’Œ Clampingã€å¾®åˆ†å…ˆè¡Œä¸ä¸€é˜¶ä¸å®Œå…¨å¾®åˆ†æ»¤æ³¢æ‰©å±•ï¼‰
+  ****************************(C) COPYRIGHT 2019 DJI****************************
   */
 #ifndef PID_H
 #define PID_H
 #include "struct_typedef.h"
+
 enum PID_MODE
 {
     PID_POSITION = 0,
@@ -26,73 +17,31 @@ enum PID_MODE
 typedef struct
 {
     uint8_t mode;
-    //PID Èı²ÎÊı
     fp32 Kp;
     fp32 Ki;
     fp32 Kd;
 
-    fp32 max_out;  //×î´óÊä³ö
-    fp32 max_iout; //×î´ó»ı·ÖÊä³ö
+    fp32 max_out;   // æœ€å¤§è¾“å‡ºé™å¹…
+    fp32 max_iout;  // æœ€å¤§ç§¯åˆ†è¾“å‡ºé™å¹…
 
     fp32 set;
     fp32 fdb;
+    fp32 last_fdb;  // ä¸Šä¸€æ‹åé¦ˆå€¼ï¼ˆç”¨äºå¾®åˆ†å…ˆè¡Œï¼Œæ¶ˆé™¤ç›®æ ‡é˜¶è·ƒå¾®åˆ†å†²å‡»ï¼‰
+    fp32 d_filt;    // ä¸€é˜¶ä½é€šæ»¤æ³¢åçš„å¾®åˆ†é¡¹çŠ¶æ€
+    uint8_t inited; // é¦–æ‹åˆå§‹åŒ–æ ‡å¿—ï¼ˆé˜²æ­¢é¦–æ‹ last_fdb è·³å˜ï¼‰
 
     fp32 out;
     fp32 Pout;
     fp32 Iout;
     fp32 Dout;
-    fp32 Dbuf[3];  //Î¢·ÖÏî 0×îĞÂ 1ÉÏÒ»´Î 2ÉÏÉÏ´Î
-    fp32 error[3]; //Îó²îÏî 0×îĞÂ 1ÉÏÒ»´Î 2ÉÏÉÏ´Î
+    fp32 Dbuf[3];   // å¾®åˆ†é¡¹ 0æœ€æ–° 1ä¸Šä¸€æ¬¡ 2ä¸Šä¸Šæ¬¡
+    fp32 error[3];  // è¯¯å·®é¡¹ 0æœ€æ–° 1ä¸Šä¸€æ¬¡ 2ä¸Šä¸Šæ¬¡
 
 } pid_type_def;
-/**
-  * @brief          pid struct data init
-  * @param[out]     pid: PID struct data point
-  * @param[in]      mode: PID_POSITION: normal pid
-  *                 PID_DELTA: delta pid
-  * @param[in]      PID: 0: kp, 1: ki, 2:kd
-  * @param[in]      max_out: pid max out
-  * @param[in]      max_iout: pid max iout
-  * @retval         none
-  */
-/**
-  * @brief          pid struct data init
-  * @param[out]     pid: PID½á¹¹Êı¾İÖ¸Õë
-  * @param[in]      mode: PID_POSITION:ÆÕÍ¨PID
-  *                 PID_DELTA: ²î·ÖPID
-  * @param[in]      PID: 0: kp, 1: ki, 2:kd
-  * @param[in]      max_out: pid×î´óÊä³ö
-  * @param[in]      max_iout: pid×î´ó»ı·ÖÊä³ö
-  * @retval         none
-  */
+
 extern void PID_init(pid_type_def *pid, uint8_t mode, const fp32 PID[3], fp32 max_out, fp32 max_iout);
-
-/**
-  * @brief          pid calculate 
-  * @param[out]     pid: PID struct data point
-  * @param[in]      ref: feedback data 
-  * @param[in]      set: set point
-  * @retval         pid out
-  */
-/**
-  * @brief          pid¼ÆËã
-  * @param[out]     pid: PID½á¹¹Êı¾İÖ¸Õë
-  * @param[in]      ref: ·´À¡Êı¾İ
-  * @param[in]      set: Éè¶¨Öµ
-  * @retval         pidÊä³ö
-  */
 extern fp32 PID_calc(pid_type_def *pid, fp32 ref, fp32 set);
-
-/**
-  * @brief          pid out clear
-  * @param[out]     pid: PID struct data point
-  * @retval         none
-  */
-/**
-  * @brief          pid Êä³öÇå³ı
-  * @param[out]     pid: PID½á¹¹Êı¾İÖ¸Õë
-  * @retval         none
-  */
+extern fp32 PID_calc_meas_d(pid_type_def *pid, fp32 ref, fp32 set, fp32 d_lpf_alpha);
 extern void PID_clear(pid_type_def *pid);
 
 #endif
