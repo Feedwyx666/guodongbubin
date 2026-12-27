@@ -50,16 +50,16 @@
 - [x] **[通用 PID 控制器抗积分饱和与测量微分扩展]** 双板 `pid.c` 清理为标准 UTF-8，修复原无条件积分累加，加入输出饱和同向禁积（Conditional Anti-Windup）及带一阶低通的测量值微分接口 `PID_calc_meas_d()`。
 
 ### 6. 底盘麦轮运动学、功率限幅与拨弹/摩擦轮联锁
-- [x] **[无头模式 `atan2f + sqrtf` 冗余高开销与零点未定义]** 原 `Motor.c` 用 `sqrtf` + `atan2f` + `sinf/cosf` 做极坐标变换，在摇杆归零时触发 `atan2f(0, 0)` 且浪费 FPU 周期。现直接用标准二维正交旋转矩阵：
-  $$v_{x,\text{body}} = v_x \cos\theta_{\text{rel}} + v_y \sin\theta_{\text{rel}}, \qquad v_{y,\text{body}} = -v_x \sin\theta_{\text{rel}} + v_y \cos\theta_{\text{rel}}$$
+- [x] **[无头模式 `atan2f + sqrtf` 冗余高开销与象限翻转 Bug]** 原 `Motor.c` 用 `sqrtf` + `atan2f` + `sinf/cosf` 做极坐标变换，存在 `beta > 3π/2` 错误翻转分支且零点触发 `atan2f(0, 0)`。现直接用标准二维正交旋转矩阵（100% 沿用原已验证的坐标轴符号约定）：
+  $$v_{x,\text{body}} = f_x \cos\theta_{\text{rel}} + f_y \sin\theta_{\text{rel}}, \qquad v_{y,\text{body}} = f_x \sin\theta_{\text{rel}} - f_y \cos\theta_{\text{rel}}$$
 - [x] **[小陀螺叠满杆平移时单轮饱和偏航（失真跑偏）]** 原四轮目标转速独立限幅或超 `M3508` 空载极速（`~9000 rpm`），小陀螺旋转叠加高速平移时部分车轮饱和会导致平移方向歪斜。现加入**四轮等比例防饱和缩放 (`CHASSIS_WHEEL_MAX_RPM = 8500 rpm`)**，保持合成运动矢量方向严格不变。
 - [x] **[平移/旋转加速度斜坡 + 四轮总电流预算限幅]** 新增 `CHASSIS_VX_STEP / VY_STEP / WZ_STEP` 斜坡平滑防打滑冲击，以及四轮电流绝对值总和等比例限幅 (`CHASSIS_TOTAL_CURRENT_LIMIT = 40000`) 防急加速拉垮电池母线导致 C 板重启。
 - [x] **[Yaw 6020 掉线回退保护与底盘跟随去微分冲击]** 当 `0x205` Yaw 电机掉线导致 `yaw_relatively_angle` 冻结时，无头模式与底盘跟随自动安全退化为车体系普通平移并停转自旋；`CHASSIS_RECENTER` 改用 `PID_calc_meas_d()` 对相对角测量值微分并收紧 `MAX_IOUT = 45.0f`。
 - [x] **[开机阻塞 3.5 s 音乐 + `TIM4_CH3` 未启动 PWM]** 双板 `Shoot.c` 原在进入主循环前阻塞播放 3.5 s 开机音乐，期间电机失去持续 `0` 电流帧守护，且漏调 `HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3)`。现改为 **`1 ms` 非阻塞状态机 `Buzzer_Music_Tick_1ms()`** 并补齐 PWM 启动。
-- [x] **[云台摩擦轮 `1000 rpm` 测试残留值、开环盲延时发弹与热重启反向急刹]**
-  - 双板 `FRIC_TARGET_RPM` 恢复为实战值 **`7000.0f rpm`**；
-  - `b_FricReady` 由原先“盲等 `500 ms` 即允许发弹”升级为**双摩擦轮均在线 + 双轮实测转速均达标 (`>= 85%` 目标转速)** 才置位，一旦掉线或卡弹转速跌破 `55%` 立即撤回 `b_FricReady` 切断底盘拨弹，严防卡弹顶死炸膛；
+- [x] **[云台摩擦轮热重启反向急刹、可选掉速联锁与底盘拨弹看门狗]**
+  - 双板 `FRIC_TARGET_RPM` 保持 **`1000.0f rpm`**（可按需调高），`FRIC_READY_DELAY_MS = 500 ms`；
   - 摩擦轮松手滑行期间再次长按开启时，自动捕捉当前实测滑行转速作为斜坡起点（热重启转速衔接），消除从 `0` 起步引起的 `-16384` 反向急刹电流冲击；
+  - 预留可选宏 `FRIC_SPEED_CHECK_ENABLE`（默认 `0` 关闭，按 500 ms 延时放行拨弹、不做掉速切断；若后续需要卡弹停转联锁可置 `1` 开启）；
   - 底盘 `Shoot_Task` 新增拨弹电机 `0x206` 在线看门狗，掉线时清零积分与堵转计时，防止静止旧值误触发 `TRIGGER_STATE_LOCKED` 或重连瞬间满电流暴冲。
 
 ### 7. 达妙双关节 (`DM-J4310` + `DM-J4340`) 升降与自稳控制
@@ -84,7 +84,7 @@
 | **双板** | `chassis/components/controller/pid.h` / `pid.c`<br>`gimbal/components/controller/pid.h` / `pid.c` | UTF-8 规范化、输出饱和条件抗积分饱和、带低通的测量值微分 `PID_calc_meas_d()` |
 | **底盘板** | `chassis/.../Gimbal/Gimbal_Task.h` / `Gimbal_Task.c` | 原子快照、双板 IMU 就绪联锁、细调区抗饱和积分、世界系陀螺直接速率阻尼、反馈低通与前馈陷波解耦、活跃模式无感切换、三向符号解耦、折叠态增益缩放、同拍 VOFA 遥测、`osDelayUntil(1 ms)` |
 | **底盘板** | `chassis/.../FricMotor/Motor.h` / `Motor.c` | 正交旋转矩阵无头解算、四轮 `8500 rpm` 等比例防饱和、速度斜坡、`40000` 总电流限幅、6020 掉线回退、底盘跟随测量微分、`osDelayUntil(1 ms)` |
-| **云台板** | `gimbal/.../Shoot/Shoot.h` / `Shoot.c` | `7000 rpm` 目标转速、非阻塞提示音 + `TIM4_CH3` PWM 启动、双轮在线与真实转速达标/跌落联锁、滑行热重启转速衔接、`osDelayUntil(1 ms)` |
+| **云台板** | `gimbal/.../Shoot/Shoot.h` / `Shoot.c` | 保持 `1000 rpm` 目标转速、非阻塞提示音 + `TIM4_CH3` PWM 启动、滑行热重启转速衔接、预留可选 `FRIC_SPEED_CHECK_ENABLE` 掉速联锁（默认关）、`osDelayUntil(1 ms)` |
 | **底盘板** | `chassis/.../Shoot/Shoot.h` / `Shoot.c` | 非阻塞提示音、原子快照、拨弹电机在线看门狗、`osDelayUntil(1 ms)` |
 | **双板** | `gimbal/.../DM_Motor/dm4310_drv.h` / `dm4310_drv.c`<br>`chassis/.../DM_Motor/dm4310_drv.h` / `dm4310_drv.c` | UTF-8 规范化、可重入 `canx_send_data` + 邮箱等待、单电机独立量程 `motor_limit_t` / `mit_ctrl_motor()`、在线心跳 `dm4310_is_online()` |
 | **双板** | `gimbal/.../DM_Motor/dm_task.h` / `dm_task.c`<br>`chassis/.../DM_Motor/dm_task.h` | IMU 校准完成与双电机在线启动互锁、`DM_STATE_DAMPING_STOP` 急停纯阻尼缓降、运行态故障/丢使能帧自动恢复、二连杆余弦重力补偿、速度前馈低通、闭环积分 Pitch 自稳、`osDelayUntil(5 ms)` |
@@ -104,4 +104,4 @@
    - `DM_4340_P_MAX / V_MAX / T_MAX` 默认保持与当前实车一致的 `12.5 / 30.0 / 10.0`；若后续用达妙上位机将 4340 Flash 内的 `T_MAX` 改回出厂 `28.0 N·m`，同步将 `DM_4340_T_MAX` 改为 `28.0f` 即可，不影响 4310。
 4. **急停缓降与发射联锁测试**：
    - 云台在最高位时将右拨杆拨至下档（急停），确认达妙关节呈粘滞阻尼缓慢下落，600 ms 后完全失能可手掰；
-   - 长按左拨轮正向 `>300` 满 `0.5 s` 启动摩擦轮，观察双摩擦轮加速至 `>=5950 rpm` (`85% × 7000`) 后底盘拨弹才启动。
+   - 长按左拨轮正向 `>300` 满 `0.5 s` 启动摩擦轮（默认 `1000 rpm`），运行满 `0.5 s` 后底盘拨弹自动启动（默认不开启掉速切断）。

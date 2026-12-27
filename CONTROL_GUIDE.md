@@ -91,7 +91,7 @@ flowchart LR
 - 左拨杆在下底盘跟随 (`CHASSIS_RECENTER`)：`CHASSIS_FOLLOW_PID_KP = 450.0f`、`KD = 12.0f`（测量值低通微分）、`MAX_OUT = 600.0f`、`MAX_IOUT = 45.0f`、`DEADZONE = 0.02f` rad。
 
 ### 2. 发射机构（云台摩擦轮 + 底盘拨弹）
-- **云台 C 板 ([gimbal/Shoot.h](gimbal/MDK-ARM/Application/Shoot/Shoot.h))**：双摩擦轮 `FRIC_TARGET_RPM = 7000.0f`、`FRIC_RAMP_STEP_RPM = 20.0f/ms`、`FRIC_PID_KP = 8.0f, KI = 0.8f`，长按 CH5 满 `500 ms` 启动（支持滑行热重启转速衔接）；运转满 `500 ms` 且**双轮在线、实测转速均 `>= 85%`** 后置位 `b_FricReady` 经 `0x302` 通知底盘（任一轮掉线或转速跌破 `55%` 立即撤回）。
+- **云台 C 板 ([gimbal/Shoot.h](gimbal/MDK-ARM/Application/Shoot/Shoot.h))**：双摩擦轮 `FRIC_TARGET_RPM = 1000.0f`、`FRIC_RAMP_STEP_RPM = 20.0f/ms`、`FRIC_PID_KP = 8.0f, KI = 0.8f`，长按 CH5 满 `500 ms` 启动（支持滑行热重启转速衔接）；默认运转满 `FRIC_READY_DELAY_MS = 500 ms` 置位 `b_FricReady` 经 `0x302` 通知底盘（预留 `FRIC_SPEED_CHECK_ENABLE` 掉速切断开关，默认关闭 `0`）。
 - **底盘 C 板 ([chassis/Shoot.h](chassis/MDK-ARM/Application/Shoot/Shoot.h))**：收到 `up_snap.fric_ready == 1` 且拨弹电机在线时启动 CAN1 ID 6 拨弹 M3508（`1200 rpm ≈ 15.22 发/秒`）；低速 `<150 rpm` 且电流 `>8000` 持续 `250 ms` 自动以 `-1500 rpm` 反转 `200 ms` 退弹，连续 3 次失败进 `LOCKED` 停转保护。
 
 ### 3. 达妙双关节折叠与 Pitch（云台 [gimbal/dm_task.h](gimbal/MDK-ARM/Application/DM_Motor/dm_task.h)）

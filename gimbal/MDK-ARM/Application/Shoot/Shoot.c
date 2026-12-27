@@ -306,7 +306,8 @@ void Shoot_Task(void const * argument)
                 }
 #endif
 
-                /* 闭环双轮在线与真实转速达标联锁：防止摩擦轮掉线、欠压或卡弹停转时底盘强行顶弹 */
+#if FRIC_SPEED_CHECK_ENABLE
+                /* 可选：闭环双轮在线与真实转速达标/掉速联锁 */
                 uint8_t m1_ok = motor_is_online(pm_FricMotor1, MOTOR_OFFLINE_TIMEOUT_MS);
                 uint8_t m2_ok = motor_is_online(pm_FricMotor2, MOTOR_OFFLINE_TIMEOUT_MS);
                 fp32 spd1 = FRIC_M1_DIR * (fp32)pm_FricMotor1->speed_rpm;
@@ -322,6 +323,10 @@ void Shoot_Task(void const * argument)
                 {
                     b_FricReady = true;
                 }
+#else
+                /* 默认与 main 一致：摩擦轮启动满 FRIC_READY_DELAY_MS (500ms) 即放行拨弹，不做掉速切断 */
+                b_FricReady = (ui_FricRunMs >= FRIC_READY_DELAY_MS);
+#endif
 
                 cur1 = (int16_t)PID_calc(&fric_pid[0],
                                          (fp32)pm_FricMotor1->speed_rpm,
