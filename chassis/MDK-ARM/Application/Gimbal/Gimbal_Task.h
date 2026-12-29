@@ -66,6 +66,7 @@
 #define YAW_ECD_DIR_SIGN            1.0f                    // 6020 正电流/编码器增加方向与世界系逆时针同向填 1.0f，反向填 -1.0f
 #define GIMBAL_IMU_YAW_SIGN         1.0f                    // 云台 IMU Yaw 正方向与世界系逆时针一致填 1.0f，倒装填 -1.0f
 #define CHASSIS_IMU_YAW_SIGN        1.0f                    // 底盘 IMU Z 轴陀螺仪正方向与世界系逆时针一致填 1.0f，倒装填 -1.0f
+#define VISION_YAW_SIGN             1.0f                    // 视觉上位机 sp_vision_25 下发 yaw 正方向与世界系逆时针一致填 1.0f，反向填 -1.0f
 #define ECD_TO_RAD                  (2.0f * PI / 8192.0f)   // 编码器值转弧度系数
 #define LEAD_LIMIT                  0.2f                    // 推杆目标超前角限幅 (rad，约 ±11.5°)
 
@@ -139,6 +140,7 @@ typedef struct
 	uint16_t				pitch_ecd_now;
 
 	uint8_t					last_mode;					// 上一次底盘模式；仅从 CHASSIS_NO_MOVE 唤醒时重锁目标角
+	uint8_t					aimbot_active;				// 1: 当前正由视觉自瞄接管 Yaw 目标角
 
 	fp32 yaw_omega_filt;         // 保存摇杆低通滤波状态
 	fp32 yaw_omega_cmd;          // 平滑后摇杆角速度指令 (rad/s)

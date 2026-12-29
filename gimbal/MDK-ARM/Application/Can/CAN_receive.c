@@ -43,6 +43,15 @@ extern CAN_HandleTypeDef hcan2;
 
 motor_measure_t motor_chassis[8];
 motor_measure_t motor_gimbal[8];
+static volatile vision_cmd_t vision_cmd = {0};
+
+static int16_t vision_scale_i16(fp32 val, fp32 scale)
+{
+    fp32 scaled = val * scale;
+    if (scaled > 32767.0f) return 32767;
+    if (scaled < -32767.0f) return -32767;
+    return (int16_t)scaled;
+}
 
 /* 线程/中断安全且带短时邮箱满等待的统一 CAN 发送封装（局部缓冲防高优先级任务抢占篡改） */
 static HAL_StatusTypeDef can_tx_safe(CAN_HandleTypeDef *hcan, CAN_TxHeaderTypeDef *tx_hdr, uint8_t tx_data[8])
@@ -98,6 +107,14 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
                     break;
                 case CAN_GIMBAL_M2_ID:
                     get_motor_measure(&motor_gimbal[1], rx_data);
+                    break;
+                case CAN_VISION_CMD_ID:
+                    vision_cmd.control          = rx_data[0];
+                    vision_cmd.shoot            = rx_data[1];
+                    vision_cmd.yaw              = (fp32)(int16_t)((uint16_t)rx_data[2] << 8 | rx_data[3]) * 1e-4f;
+                    vision_cmd.pitch            = (fp32)(int16_t)((uint16_t)rx_data[4] << 8 | rx_data[5]) * 1e-4f;
+                    vision_cmd.horizon_distance = (fp32)(int16_t)((uint16_t)rx_data[6] << 8 | rx_data[7]) * 1e-4f;
+                    vision_cmd.last_rx_ms       = HAL_GetTick();
                     break;
                 default:
                     break;
@@ -315,6 +332,84 @@ void CAN_send_gimbal_rc_state(int16_t ch0, int16_t ch2, int16_t ch3, uint8_t fla
     tx_data[6] = flags;
     tx_data[7] = seq;
     (void)can_tx_safe(&BOARD_COMM_CAN, &tx_msg, tx_data);
+}
+
+/**
+  * @brief          上报云台 IMU 四元数 0x100 给视觉上位机 sp_vision_25
+  *                 INS_quat 为 [w, x, y, z]，按 cboard.cpp 协议重排为 [x, y, z, w] × 1e4 大端发送
+  */
+void CAN_cmd_vision_quat(const fp32 quat[4])
+{
+    CAN_TxHeaderTypeDef tx_msg;
+    uint8_t tx_data[8];
+    int16_t x = vision_scale_i16(quat[1], 1e4f);
+    int16_t y = vision_scale_i16(quat[2], 1e4f);
+    int16_t z = vision_scale_i16(quat[3], 1e4f);
+    int16_t w = vision_scale_i16(quat[0], 1e4f);
+
+    tx_msg.StdId = CAN_VISION_QUAT_ID;
+    tx_msg.IDE = CAN_ID_STD;
+    tx_msg.RTR = CAN_RTR_DATA;
+    tx_msg.DLC = 0x08;
+    tx_msg.TransmitGlobalTime = DISABLE;
+    tx_data[0] = (uint8_t)(x >> 8);
+    tx_data[1] = (uint8_t)(x & 0xFF);
+    tx_data[2] = (uint8_t)(y >> 8);
+    tx_data[3] = (uint8_t)(y & 0xFF);
+    tx_data[4] = (uint8_t)(z >> 8);
+    tx_data[5] = (uint8_t)(z & 0xFF);
+    tx_data[6] = (uint8_t)(w >> 8);
+    tx_data[7] = (uint8_t)(w & 0xFF);
+    (void)can_tx_safe(&VISION_CAN, &tx_msg, tx_data);
+}
+
+/**
+  * @brief          上报弹速/自瞄模式 0x101 给视觉上位机 sp_vision_25
+  */
+void CAN_cmd_vision_feedback(fp32 bullet_speed, uint8_t mode, uint8_t shoot_mode, fp32 ft_angle)
+{
+    CAN_TxHeaderTypeDef tx_msg;
+    uint8_t tx_data[8] = {0};
+    int16_t bs = vision_scale_i16(bullet_speed, 1e2f);
+    int16_t ft = vision_scale_i16(ft_angle, 1e4f);
+
+    tx_msg.StdId = CAN_VISION_FEED_ID;
+    tx_msg.IDE = CAN_ID_STD;
+    tx_msg.RTR = CAN_RTR_DATA;
+    tx_msg.DLC = 0x06;
+    tx_msg.TransmitGlobalTime = DISABLE;
+    tx_data[0] = (uint8_t)(bs >> 8);
+    tx_data[1] = (uint8_t)(bs & 0xFF);
+    tx_data[2] = mode;
+    tx_data[3] = shoot_mode;
+    tx_data[4] = (uint8_t)(ft >> 8);
+    tx_data[5] = (uint8_t)(ft & 0xFF);
+    (void)can_tx_safe(&VISION_CAN, &tx_msg, tx_data);
+}
+
+void get_vision_cmd_snapshot(vision_cmd_t *dst)
+{
+    if (dst == NULL)
+    {
+        return;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    *dst = vision_cmd;
+    if (!primask)
+    {
+        __enable_irq();
+    }
+}
+
+uint8_t vision_is_lost(void)
+{
+    uint32_t last_ms = vision_cmd.last_rx_ms;
+    if (last_ms == 0u)
+    {
+        return 1u;
+    }
+    return ((HAL_GetTick() - last_ms) > VISION_OFFLINE_TIMEOUT_MS) ? 1u : 0u;
 }
 
 uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms)

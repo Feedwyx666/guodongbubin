@@ -49,6 +49,21 @@
 #define BOARD_IMU_TIMEOUT_MS    50u     // 超过 50ms 未收到云台 0x301 判云台惯导断联
 #define MOTOR_OFFLINE_TIMEOUT_MS 100u   // CAN 电机反馈超时判离线阈值 (ms)
 
+/* 自瞄视觉通信 CAN 协议（与 sp_vision_25 cboard.cpp 一致，底盘 CAN2 同步直收 0x0FF） */
+#define VISION_CAN                  hcan2
+#define CAN_VISION_CMD_ID           0x0FF   // 视觉 NUC -> 下位机: control, shoot, yaw, pitch, horizon_distance
+#define VISION_OFFLINE_TIMEOUT_MS   200u    // 超过 200ms 未收到 0x0FF 判视觉离线并强制退出接管
+
+typedef struct
+{
+    uint8_t  control;           // 1=视觉有目标请求接管云台, 0=无目标
+    uint8_t  shoot;             // 1=视觉建议自动开火
+    fp32     yaw;               // 目标世界系 Yaw 角 (rad)
+    fp32     pitch;             // 目标世界系 Pitch 角 (rad)
+    fp32     horizon_distance;  // 目标水平距离 (m)
+    uint32_t last_rx_ms;        // 最近一次收到 0x0FF 的时刻 (ms)
+} vision_cmd_t;
+
 typedef struct
 {
     fp32     gimbal_yaw;       // 云台世界系绝对航向角 (rad)
@@ -251,6 +266,8 @@ extern const volatile gimbal_board_rx_t *get_gimbal_board_rx_point(void);
 extern void get_gimbal_board_rx_snapshot(gimbal_board_rx_t *dst);
 extern uint8_t board_rc_is_lost(void);
 extern uint8_t board_imu_is_lost(void);
+extern void get_vision_cmd_snapshot(vision_cmd_t *dst);
+extern uint8_t vision_is_lost(void);
 extern uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms);
 
 #endif

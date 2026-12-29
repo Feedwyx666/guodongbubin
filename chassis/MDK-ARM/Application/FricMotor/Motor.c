@@ -84,21 +84,31 @@ static void chassis_headless_set_control(const int16_t *rc_ch, chassis_twist_t *
     speed_cmd_point->vy = fx * s - fy * c;
 }
 
+/* 正交拨杆操作逻辑：
+ * - 右拨杆 s0：下=全局下电急停，中=手动模式(关自瞄)，上=开启自瞄许可
+ * - 左拨杆 s1：上=无头+小陀螺，中=无头(关小陀螺)，下=底盘跟随(关小陀螺) */
 static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const gimbal_board_rx_t *up)
 {
     if (up->s1 == RC_SW_UP)
+    {
         chassis_set_mode_point->chassis_mode = CHASSIS_HEADLESS;
-    else if (up->s1 == RC_SW_MID)
-        chassis_set_mode_point->chassis_mode = CHASSIS_NORMAL;
-    else if (up->s1 == RC_SW_DOWN)
-        chassis_set_mode_point->chassis_mode = CHASSIS_RECENTER;
-    else
-        chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
-
-    if (chassis_set_mode_point->chassis_mode == CHASSIS_HEADLESS && up->s0 == RC_SW_UP)
         chassis_set_mode_point->chassis_spin = SPIN_ON;
-    else if (up->s0 != RC_SW_UP)
+    }
+    else if (up->s1 == RC_SW_MID)
+    {
+        chassis_set_mode_point->chassis_mode = CHASSIS_HEADLESS;
         chassis_set_mode_point->chassis_spin = SPIN_OFF;
+    }
+    else if (up->s1 == RC_SW_DOWN)
+    {
+        chassis_set_mode_point->chassis_mode = CHASSIS_RECENTER;
+        chassis_set_mode_point->chassis_spin = SPIN_OFF;
+    }
+    else
+    {
+        chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
+        chassis_set_mode_point->chassis_spin = SPIN_OFF;
+    }
 
     /* 最高优先级安全仲裁：云台端下电/遥控失联，或双板 CAN 通信超时 -> 强制断电 */
     if (board_rc_is_lost()
@@ -106,6 +116,7 @@ static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const gimba
         || up->s0 == RC_SW_DOWN)
     {
         chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
+        chassis_set_mode_point->chassis_spin = SPIN_OFF;
     }
 }
 
@@ -137,7 +148,7 @@ static void chassis_set_speed(chassis_para_t *c, const gimbal_board_rx_t *up)
 
         case CHASSIS_HEADLESS:
             PID_clear(&c->follow_pid);
-            c->spin = (up->s0 == RC_SW_UP) ? CHASSIS_SPIN_WZ : 0;
+            c->spin = (c->chassis_spin == SPIN_ON) ? CHASSIS_SPIN_WZ : 0;
             /* 若 6020 编码器离线，自动退化为车体系平移并停小陀螺，防止按错误角度乱跑 */
             if (yaw_6020_online)
             {

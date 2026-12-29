@@ -44,6 +44,7 @@ motor_gimbal[0]: yaw gimbal motor 6020 (0x205); motor_gimbal[1]: trigger motor 3
 motor_measure_t motor_chassis[8];
 motor_measure_t motor_gimbal[8];
 static volatile gimbal_board_rx_t gimbal_board_rx = {0};
+static volatile vision_cmd_t vision_cmd = {0};
 static volatile uint8_t s_last_rc_seq = 0;
 static volatile uint8_t s_rc_seq_inited = 0;
 static volatile uint8_t s_rc_seq_stuck_cnt = 0;
@@ -155,6 +156,14 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
                     }
                     break;
                 }
+                case CAN_VISION_CMD_ID:
+                    vision_cmd.control          = rx_data[0];
+                    vision_cmd.shoot            = rx_data[1];
+                    vision_cmd.yaw              = (fp32)(int16_t)((uint16_t)rx_data[2] << 8 | rx_data[3]) * 1e-4f;
+                    vision_cmd.pitch            = (fp32)(int16_t)((uint16_t)rx_data[4] << 8 | rx_data[5]) * 1e-4f;
+                    vision_cmd.horizon_distance = (fp32)(int16_t)((uint16_t)rx_data[6] << 8 | rx_data[7]) * 1e-4f;
+                    vision_cmd.last_rx_ms       = HAL_GetTick();
+                    break;
                 default:
                     break;
             }
@@ -358,6 +367,31 @@ uint8_t board_imu_is_lost(void)
         return 1u;
     }
     return ((HAL_GetTick() - last_ms) > BOARD_IMU_TIMEOUT_MS) ? 1u : 0u;
+}
+
+void get_vision_cmd_snapshot(vision_cmd_t *dst)
+{
+    if (dst == NULL)
+    {
+        return;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    *dst = vision_cmd;
+    if (!primask)
+    {
+        __enable_irq();
+    }
+}
+
+uint8_t vision_is_lost(void)
+{
+    uint32_t last_ms = vision_cmd.last_rx_ms;
+    if (last_ms == 0u)
+    {
+        return 1u;
+    }
+    return ((HAL_GetTick() - last_ms) > VISION_OFFLINE_TIMEOUT_MS) ? 1u : 0u;
 }
 
 uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms)

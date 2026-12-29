@@ -91,6 +91,10 @@ typedef enum
 #define DM_PITCH_IMU_DEADZONE   (0.005f)        // 姿态纠偏死区 (rad，约 0.29°)
 #define DM_PITCH_IMU_MAX_CORR   (0.15f)         // 最大纠偏角限幅 (rad，约 ±8.6°)
 
+/* 视觉自瞄 Pitch 接管参数（仅 DM_STATE_UP 到顶且右拨杆 s[0]==UP 且视觉 control==1 时生效） */
+#define DM_VISION_PITCH_SIGN    (-1.0f)         // 视觉下发 pitch 符号映射（与 071-Aimbot-test 一致，若实车反向改为 1.0f）
+#define DM_VISION_PITCH_MAX_VEL (2.50f)         // 视觉接管时 Pitch 最大跟踪角速度 (rad/s，防跳变猛抽)
+
 extern motor_t dm_motor_4340, dm_motor_4310;
 extern volatile dm_lift_state_e dm_lift_state;
 extern volatile fp32 dm_pitch_offset;

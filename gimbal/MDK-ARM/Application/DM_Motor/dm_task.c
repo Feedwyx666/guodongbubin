@@ -7,6 +7,7 @@
 #include "math.h"
 #include "user_lib.h"
 #include "remote_control.h"
+#include "CAN_receive.h"
 
 typedef enum
 {
@@ -508,13 +509,28 @@ void DM_Motor_Task(void const * argument)
                     break;
                 }
 
-                /* 抬升位置：到达最高处 (-PI/2) 后才解锁右摇杆 ±20° Pitch 调节与云台 IMU 水平自稳 */
+                /* 抬升位置：到达最高处 (-PI/2) 后才解锁 Pitch（右拨杆上档且视觉有目标时由视觉接管，否则右摇杆手动控制） */
                 fp32 pitch_vel = 0.0f;
                 uint8_t at_top = (fabsf(dm_motor_4340.para.pos - DM_LIFT_POS_UP) <= DM_UP_ARRIVE_ERR
                                   && fabsf(lift_pos_set - DM_LIFT_POS_UP) < DM_POS_SET_ARRIVE_ERR) ? 1u : 0u;
                 if (at_top)
                 {
-                    pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                    vision_cmd_t vc_snap;
+                    get_vision_cmd_snapshot(&vc_snap);
+                    uint8_t aimbot_pitch_on = (pm_GimbalRCPoint != NULL
+                                               && pm_GimbalRCPoint->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP
+                                               && !vision_is_lost()
+                                               && vc_snap.control != 0u) ? 1u : 0u;
+                    if (aimbot_pitch_on)
+                    {
+                        fp32 target_pitch = dm_clamp(DM_VISION_PITCH_SIGN * vc_snap.pitch,
+                                                     -DM_PITCH_LIMIT_RAD, DM_PITCH_LIMIT_RAD);
+                        pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, target_pitch, DM_VISION_PITCH_MAX_VEL);
+                    }
+                    else
+                    {
+                        pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                    }
                 }
                 else
                 {

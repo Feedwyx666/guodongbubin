@@ -52,6 +52,9 @@
 #define FRIC_CH5_RELEASE_THRES  50          // 判定松手的拨轮阈值
 #define FRIC_CH5_HOLD_MS        500u        // 长按触发时长 (ms)
 
+/* 自瞄自动开火开关：0=手动拨轮开火(默认更安全)  1=自瞄开启且摩擦轮就绪时按视觉 shoot=1 门控拨弹 */
+#define AIMBOT_AUTO_FIRE_ENABLE 0
+
 typedef enum
 {
     TRIGGER_STATE_IDLE = 0,     // 待机/停止

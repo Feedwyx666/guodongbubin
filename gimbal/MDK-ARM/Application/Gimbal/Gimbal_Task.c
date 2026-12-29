@@ -16,7 +16,8 @@ static fp32 gimbal_yaw_rel_dummy = 0.0f;
 
 void Gimbal_Task(void const * argument)
 {
-    uint8_t tx_seq = 0;
+    uint8_t tx_seq = 0u;
+    uint8_t vision_fb_div = 0u;
 
     (void)argument;
     osDelay(20);
@@ -51,6 +52,15 @@ void Gimbal_Task(void const * argument)
         int16_t ch3 = (rc != NULL && !safe_stop) ? rc->rc.ch[3] : 0;
 
         CAN_send_gimbal_rc_state(ch0, ch2, ch3, flags, tx_seq++);
+
+        /* 40Hz 上报弹速与自瞄开关状态 (0x101) 给视觉上位机 sp_vision_25：右拨杆上档 (s[0]==RC_SW_UP) 为 auto_aim */
+        vision_fb_div++;
+        if (vision_fb_div >= 5u)
+        {
+            vision_fb_div = 0u;
+            uint8_t aimbot_mode = (!safe_stop && rc != NULL && rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP) ? 1u : 0u;
+            CAN_cmd_vision_feedback(VISION_DEFAULT_BULLET_SPEED, aimbot_mode, 2u, 0.0f);
+        }
 
         osDelayUntil(&prev_wake_tick, 5u);
     }

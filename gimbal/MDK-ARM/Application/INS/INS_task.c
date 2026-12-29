@@ -295,6 +295,14 @@ void INS_task(void const * argument)
         /* 事件驱动 1kHz 直发云台世界系 Yaw 角与世界系 Z 轴角速度 (0x301)，与 BMI088 硬件 DRDY 严格同拍无抖动 */
         CAN_send_gimbal_imu(INS_angle[INS_YAW_ADDRESS_OFFSET], INS_world_gyro_z);
 
+        /* 500Hz 上报云台姿态四元数 (0x100) 给视觉上位机 sp_vision_25 做时间同步与 EKF 预测 */
+        static uint8_t vision_quat_div = 0u;
+        vision_quat_div ^= 1u;
+        if (vision_quat_div == 0u)
+        {
+            CAN_cmd_vision_quat(INS_quat);
+        }
+
         if(mag_update_flag &= 1 << IMU_DR_SHFITS)
         {
             mag_update_flag &= ~(1 << IMU_DR_SHFITS);

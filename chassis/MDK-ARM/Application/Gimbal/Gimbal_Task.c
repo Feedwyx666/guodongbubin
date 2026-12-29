@@ -68,7 +68,7 @@ void Gimbal_Task(void const * argument)
         tx[6] = gimbal_para.yaw_angle_ins * (180.0f / PI);
         tx[7] = gimbal_para.yaw_relatively_angle * (180.0f / PI);
         tx[8] = (CHASSIS_IMU_YAW_SIGN * gimbal_para.gimbal_ins_gyro_point[2]) * RADS_TO_RPM;
-        tx[9] = (fp32)(up_snap.imu_ready * 10u + up_snap.fric_ready);
+        tx[9] = (fp32)(gimbal_para.aimbot_active * 100u + up_snap.imu_ready * 10u + up_snap.fric_ready);
 
         vofa_transmit(tx);
 
@@ -158,22 +158,48 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gi
     if (mode == CHASSIS_HEADLESS || mode == CHASSIS_NORMAL || mode == CHASSIS_RECENTER)
     {
         /* 仅当从断电态 (CHASSIS_NO_MOVE) 重新上电切入工作模式时才重锁当前角；
-         * 在无头 / 普通 / 跟随三种运动模式之间切换时保持原世界系目标角无缝锁定，不固化动态跟踪误差 */
+         * 在无头 / 小陀螺 / 跟随工作模式之间切换时保持原世界系目标角无缝锁定 */
         if (gimbal_set_control_point->last_mode == CHASSIS_NO_MOVE)
         {
             gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
             gimbal_set_control_point->yaw_omega_filt = 0.0f;
+            gimbal_set_control_point->aimbot_active = 0u;
         }
 
-        fp32 omega_cmd = gimbal_rc_to_omega(-up->ch0, &gimbal_set_control_point->yaw_omega_filt);
-        gimbal_set_control_point->yaw_omega_cmd = omega_cmd;
-        gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_set + omega_cmd * YAW_LPF_DT);
+        vision_cmd_t vc_snap;
+        get_vision_cmd_snapshot(&vc_snap);
+        uint8_t want_aimbot = (up->s0 == RC_SW_UP
+                               && !vision_is_lost()
+                               && vc_snap.control != 0u) ? 1u : 0u;
 
-        if (omega_cmd != 0.0f)
+        if (want_aimbot)
         {
-            fp32 lead = rad_format(gimbal_set_control_point->yaw_angle_set - gimbal_set_control_point->yaw_angle_ins);
-            if (lead >  LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins + LEAD_LIMIT);
-            else if (lead < -LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins - LEAD_LIMIT);
+            /* 视觉自瞄接管：直接跟踪上位机下发的世界系绝对目标 Yaw 角 */
+            gimbal_set_control_point->yaw_angle_set  = rad_format(VISION_YAW_SIGN * vc_snap.yaw);
+            gimbal_set_control_point->yaw_omega_cmd  = 0.0f;
+            gimbal_set_control_point->yaw_omega_filt = 0.0f;
+            gimbal_set_control_point->aimbot_active  = 1u;
+        }
+        else
+        {
+            /* 退出自瞄或丢目标的瞬间：将目标角重锁为当前实测角，防止云台回弹甩回自瞄前的旧角度 */
+            if (gimbal_set_control_point->aimbot_active)
+            {
+                gimbal_set_control_point->yaw_angle_set  = gimbal_set_control_point->yaw_angle_ins;
+                gimbal_set_control_point->yaw_omega_filt = 0.0f;
+                gimbal_set_control_point->aimbot_active  = 0u;
+            }
+
+            fp32 omega_cmd = gimbal_rc_to_omega(-up->ch0, &gimbal_set_control_point->yaw_omega_filt);
+            gimbal_set_control_point->yaw_omega_cmd = omega_cmd;
+            gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_set + omega_cmd * YAW_LPF_DT);
+
+            if (omega_cmd != 0.0f)
+            {
+                fp32 lead = rad_format(gimbal_set_control_point->yaw_angle_set - gimbal_set_control_point->yaw_angle_ins);
+                if (lead >  LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins + LEAD_LIMIT);
+                else if (lead < -LEAD_LIMIT) gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_ins - LEAD_LIMIT);
+            }
         }
     }
     else
@@ -181,6 +207,7 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gi
         gimbal_set_control_point->yaw_angle_set = gimbal_set_control_point->yaw_angle_ins;
         gimbal_set_control_point->yaw_omega_filt = 0.0f;
         gimbal_set_control_point->yaw_omega_cmd  = 0.0f;
+        gimbal_set_control_point->aimbot_active  = 0u;
     }
 
     gimbal_set_control_point->last_mode = (uint8_t)mode;
@@ -307,6 +334,7 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
     gimbal_disable_point->yaw_omega_cmd  = 0.0f;
     gimbal_disable_point->yaw_angle_set = gimbal_disable_point->yaw_angle_ins;
     gimbal_disable_point->last_mode = CHASSIS_NO_MOVE;
+    gimbal_disable_point->aimbot_active = 0u;
     gimbal_disable_point->yaw_rpm_filt = 0.0f;
     gimbal_disable_point->chassis_gyro_z_filt = 0.0f;
     gimbal_disable_point->yaw_cur_filt = 0.0f;

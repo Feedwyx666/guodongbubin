@@ -46,6 +46,24 @@
 
 #define MOTOR_OFFLINE_TIMEOUT_MS 100u      // CAN 电机反馈超时判离线阈值 (ms)
 
+/* 自瞄视觉通信 CAN 协议（与 sp_vision_25 cboard.cpp 严格一致，挂接在云台 CAN1 <-> 底盘 CAN2 干线） */
+#define VISION_CAN                  hcan1
+#define CAN_VISION_CMD_ID           0x0FF   // 视觉 NUC -> 下位机: control, shoot, yaw, pitch, horizon_distance
+#define CAN_VISION_QUAT_ID          0x100   // 下位机 -> 视觉 NUC: 四元数 [x, y, z, w] × 1e4 (500Hz)
+#define CAN_VISION_FEED_ID          0x101   // 下位机 -> 视觉 NUC: bullet_speed, mode, shoot_mode, ft_angle (40Hz)
+#define VISION_OFFLINE_TIMEOUT_MS   200u    // 超过 200ms 未收到 0x0FF 判视觉离线并强制退出接管
+#define VISION_DEFAULT_BULLET_SPEED 15.0f   // 未接裁判系统时的默认上报弹速 (m/s)，可按实测弹速修改
+
+typedef struct
+{
+    uint8_t  control;           // 1=视觉有目标请求接管云台, 0=无目标
+    uint8_t  shoot;             // 1=视觉建议自动开火
+    fp32     yaw;               // 目标世界系 Yaw 角 (rad)
+    fp32     pitch;             // 目标世界系 Pitch 角 (rad)
+    fp32     horizon_distance;  // 目标水平距离 (m)
+    uint32_t last_rx_ms;        // 最近一次收到 0x0FF 的时刻 (ms)
+} vision_cmd_t;
+
 /* CAN send and receive ID */
 typedef enum
 {
@@ -225,6 +243,10 @@ extern const motor_measure_t *get_shoot_motor_measure_point(uint8_t i);
 extern void f_TransmitCMDtoG431(bool b_RClost, uint8_t us_ServoAngle1, uint8_t us_ServoAngle2, uint8_t us_ServoAngle3, uint16_t ui_SetFricRPM, uint16_t ui_SetZDTPosition);
 extern void CAN_send_gimbal_imu(fp32 yaw_rad, fp32 gyro_z_rads);
 extern void CAN_send_gimbal_rc_state(int16_t ch0, int16_t ch2, int16_t ch3, uint8_t flags, uint8_t seq);
+extern void CAN_cmd_vision_quat(const fp32 quat[4]);
+extern void CAN_cmd_vision_feedback(fp32 bullet_speed, uint8_t mode, uint8_t shoot_mode, fp32 ft_angle);
+extern void get_vision_cmd_snapshot(vision_cmd_t *dst);
+extern uint8_t vision_is_lost(void);
 extern uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms);
 
 #endif

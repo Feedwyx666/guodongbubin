@@ -197,27 +197,48 @@ void Shoot_Task(void const * argument)
         }
         else if (!up_snap.fric_ready)
         {
-            /* 云台摩擦轮未达标就绪或已松手关闭 -> 立即停拨弹并复位堵转状态 */
+            /* 云台摩擦轮未启动满 0.5s 或已松手关闭 -> 立即停拨弹并复位堵转状态 */
             b_FricStatus = false;
             trigger_reset_state();
             CAN_cmd_trigger(0);
         }
-        else if (!motor_is_online(pm_TriggerMotor, MOTOR_OFFLINE_TIMEOUT_MS))
+#if AIMBOT_AUTO_FIRE_ENABLE
+        else if (up_snap.s0 == RC_SW_UP)
         {
-            /* 拨弹电机掉线保护：清零电流与积分，避免静止旧转速误判为连续堵转锁死或重连瞬间满电流暴冲 */
-            b_FricStatus = true;
-            b_TriggerStatus = false;
-            e_TriggerState = TRIGGER_STATE_IDLE;
-            f_TriggerTargetRPM = 0.0f;
-            s_TriggerGiveCurrent = 0;
-            ui_TriggerStallMs = 0;
-            ui_TriggerRevMs = 0;
-            ui_TriggerNormalMs = 0;
-            PID_clear(&trigger_pid);
-            CAN_cmd_trigger(0);
+            vision_cmd_t vc_snap;
+            get_vision_cmd_snapshot(&vc_snap);
+            if (vision_is_lost() || !vc_snap.control || !vc_snap.shoot)
+            {
+                b_FricStatus = true;
+                trigger_reset_state();
+                CAN_cmd_trigger(0);
+                osDelayUntil(&prev_wake_tick, SHOOT_TASK_PERIOD_MS);
+                continue;
+            }
+            goto trigger_online_check;
         }
+#endif
         else
         {
+#if AIMBOT_AUTO_FIRE_ENABLE
+trigger_online_check:
+#endif
+            if (!motor_is_online(pm_TriggerMotor, MOTOR_OFFLINE_TIMEOUT_MS))
+            {
+                /* 拨弹电机掉线保护：清零电流与积分，避免静止旧转速误判为连续堵转锁死或重连瞬间满电流暴冲 */
+                b_FricStatus = true;
+                b_TriggerStatus = false;
+                e_TriggerState = TRIGGER_STATE_IDLE;
+                f_TriggerTargetRPM = 0.0f;
+                s_TriggerGiveCurrent = 0;
+                ui_TriggerStallMs = 0;
+                ui_TriggerRevMs = 0;
+                ui_TriggerNormalMs = 0;
+                PID_clear(&trigger_pid);
+                CAN_cmd_trigger(0);
+                osDelayUntil(&prev_wake_tick, SHOOT_TASK_PERIOD_MS);
+                continue;
+            }
             /* 云台摩擦轮已就绪且拨弹电机在线，启动 CAN1 ID 6 拨弹 + 堵转自动退弹 */
             b_FricStatus = true;
 
