@@ -35,13 +35,13 @@ static fp32 dm_clamp(fp32 val, fp32 min_val, fp32 max_val)
     return val;
 }
 
-static uint8_t dm_is_safe_stop(const RC_ctrl_t *rc)
+static uint8_t dm_is_safe_stop(const chassis_board_rx_t *down)
 {
-    if (rc == NULL)
+    if (down == NULL)
         return 1u;
-    if (rc_is_lost() || RC_data_is_error())
+    if (board_down_rc_is_lost() || down->safe_stop)
         return 1u;
-    if (rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+    if (down->s0 == RC_SW_DOWN)
         return 1u;
     return 0u;
 }
@@ -57,10 +57,9 @@ static void dm_calc_gravity_tff(fp32 *tff_4340, fp32 *tff_4310)
     *tff_4340 = DM_4340_TFF * cosf(q1) + t2;
 }
 
-/* 检测 rc.ch[4] 负方向长按超过 300ms，返回 1 表示触发一次升降切换 */
-static uint8_t dm_check_ch4_toggle(const RC_ctrl_t *rc)
+/* 检测底盘转发 0x303 的 ch4 负方向长按超过 300ms，返回 1 表示触发一次升降切换 */
+static uint8_t dm_check_ch4_toggle(int16_t ch4)
 {
-    int16_t ch4 = rc->rc.ch[SHOOT_CONTROL_CHANNEL];
     uint8_t triggered = 0u;
 
     switch (ch4_state)
@@ -107,10 +106,9 @@ static uint8_t dm_check_ch4_toggle(const RC_ctrl_t *rc)
     return triggered;
 }
 
-/* 根据右摇杆上下 (rc.ch[1]) 增量调整 Pitch 偏移角（限幅 ±20°），返回当前 Pitch 速度前馈 */
-static fp32 dm_update_pitch_offset(const RC_ctrl_t *rc)
+/* 根据底盘转发 0x303 的右摇杆上下 (ch1) 增量调整 Pitch 偏移角（限幅 ±20°），返回当前 Pitch 速度前馈 */
+static fp32 dm_update_pitch_offset(int16_t raw)
 {
-    int16_t raw = rc->rc.ch[GIMBAL_PITCH_CHANNEL];
     fp32 pitch_vel = 0.0f;
 
     if (raw > DM_PITCH_RC_DEADZONE || raw < -DM_PITCH_RC_DEADZONE)
@@ -330,8 +328,9 @@ void DM_Motor_Task(void const * argument)
 
     for (;;)
     {
-        pm_GimbalRCPoint = get_remote_control_point();
-        uint8_t safe_stop = dm_is_safe_stop(pm_GimbalRCPoint);
+        chassis_board_rx_t down_snap;
+        get_chassis_board_rx_snapshot(&down_snap);
+        uint8_t safe_stop = dm_is_safe_stop(&down_snap);
 
         /* 最高优先级安全仲裁：运行态下触发急停或遥控断联 -> 先进入纯阻尼粘滞缓降态，防高位直接断电自由落体砸击 */
         if (safe_stop
@@ -495,7 +494,7 @@ void DM_Motor_Task(void const * argument)
                     dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u);
                 }
 
-                if (dm_check_ch4_toggle(pm_GimbalRCPoint))
+                if (dm_check_ch4_toggle(down_snap.ch4))
                 {
                     dm_lift_state = DM_STATE_UP;
                 }
@@ -509,7 +508,7 @@ void DM_Motor_Task(void const * argument)
                     break;
                 }
 
-                /* 抬升位置：到达最高处 (-PI/2) 后才解锁 Pitch（右拨杆上档且视觉有目标时由视觉接管，否则右摇杆手动控制） */
+                /* 抬升位置：到达最高处 (-PI/2) 后才解锁 Pitch（底盘转发右拨杆上档且视觉有目标时由视觉接管，否则右摇杆手动控制） */
                 fp32 pitch_vel = 0.0f;
                 uint8_t at_top = (fabsf(dm_motor_4340.para.pos - DM_LIFT_POS_UP) <= DM_UP_ARRIVE_ERR
                                   && fabsf(lift_pos_set - DM_LIFT_POS_UP) < DM_POS_SET_ARRIVE_ERR) ? 1u : 0u;
@@ -517,8 +516,7 @@ void DM_Motor_Task(void const * argument)
                 {
                     vision_cmd_t vc_snap;
                     get_vision_cmd_snapshot(&vc_snap);
-                    uint8_t aimbot_pitch_on = (pm_GimbalRCPoint != NULL
-                                               && pm_GimbalRCPoint->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP
+                    uint8_t aimbot_pitch_on = (down_snap.s0 == RC_SW_UP
                                                && !vision_is_lost()
                                                && vc_snap.control != 0u) ? 1u : 0u;
                     if (aimbot_pitch_on)
@@ -529,7 +527,7 @@ void DM_Motor_Task(void const * argument)
                     }
                     else
                     {
-                        pitch_vel = dm_update_pitch_offset(pm_GimbalRCPoint);
+                        pitch_vel = dm_update_pitch_offset(down_snap.ch1);
                     }
                 }
                 else
@@ -538,7 +536,7 @@ void DM_Motor_Task(void const * argument)
                 }
 
                 dm_sync_move_to(DM_LIFT_POS_UP, &lift_pos_set, pitch_vel, at_top);
-                if (dm_check_ch4_toggle(pm_GimbalRCPoint))
+                if (dm_check_ch4_toggle(down_snap.ch4))
                 {
                     dm_lift_state = DM_STATE_DOWN;
                 }

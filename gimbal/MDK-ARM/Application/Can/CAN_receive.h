@@ -33,18 +33,37 @@
 #define CAN_G431_TX_ID 0x500
 
 /* 双板通信帧 ID（云台 CAN1 <-> 底盘 CAN2） */
-#define CAN_UP_TO_DOWN_IMU_ID   0x301   // 1kHz: float gimbal_yaw + float gimbal_gyro_z
-#define CAN_UP_TO_DOWN_RC_ID    0x302   // 200Hz: int16 ch0, ch2, ch3 + flags + seq
+#define CAN_UP_TO_DOWN_IMU_ID   0x301   // 云台->底盘 1kHz: float gimbal_yaw + float gimbal_world_gyro_z
+#define CAN_UP_TO_DOWN_RC_ID    0x302   // 云台->底盘 200Hz: 云台状态标志 (imu_ready/fric_ready/dm_folded) + 心跳 seq
+#define CAN_DOWN_TO_UP_RC_ID    0x303   // 底盘->云台 200Hz: 底盘本地 DR16 转发 (ch1, ch4, flags[safe_stop/s0/s1], seq)
 
-/* 0x302 flags 位定义 */
-#define UP_FLAG_SAFE_STOP_BIT   (1u << 0)  // 1: 急停/遥控失联/数据异常
-#define UP_FLAG_S0_SHIFT        1u         // 2bit: 右拨杆 s[0] (0~3)
-#define UP_FLAG_S1_SHIFT        3u         // 2bit: 左拨杆 s[1] (0~3)
+/* 0x302 (云台->底盘) flags 位定义 */
+#define UP_FLAG_SAFE_STOP_BIT   (1u << 0)  // 1: 云台急停回显
+#define UP_FLAG_S0_SHIFT        1u         // 2bit: 回显右拨杆 s[0] (0~3)
+#define UP_FLAG_S1_SHIFT        3u         // 2bit: 回显左拨杆 s[1] (0~3)
 #define UP_FLAG_IMU_READY_BIT   (1u << 5)  // 1: 云台惯导零漂校准完成
-#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 摩擦轮闭环转速达标，允许底盘拨弹
+#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 摩擦轮启动就绪，允许底盘拨弹
 #define UP_FLAG_DM_FOLDED_BIT   (1u << 7)  // 1: 达妙处于折叠/升降过渡态（非顶位锁定）
 
+/* 0x303 (底盘->云台) flags 位定义 */
+#define DOWN_FLAG_SAFE_STOP_BIT (1u << 0)  // 1: 底盘本地遥控失联/数据异常/右拨杆急停
+#define DOWN_FLAG_S0_SHIFT      1u         // 2bit: 右拨杆 s[0] (上=自瞄, 中=手动, 下=急停)
+#define DOWN_FLAG_S1_SHIFT      3u         // 2bit: 左拨杆 s[1] (上=无头+小陀螺, 中=无头, 下=底盘跟随)
+
+#define BOARD_DOWN_RC_TIMEOUT_MS 100u      // 超过 100ms 未收到有效底盘 0x303 判双板遥控断联
 #define MOTOR_OFFLINE_TIMEOUT_MS 100u      // CAN 电机反馈超时判离线阈值 (ms)
+
+/* 云台板接收底盘转发的遥控状态结构体 (0x303) */
+typedef struct
+{
+    int16_t  ch1;               // 右摇杆纵向 (达妙 Pitch)
+    int16_t  ch4;               // 左拨轮 (正长按摩擦轮 / 负长按达妙升降)
+    uint8_t  s0;                // 右拨杆 (上=自瞄, 中=手动, 下=下电急停)
+    uint8_t  s1;                // 左拨杆 (上=无头+小陀螺, 中=无头, 下=底盘跟随)
+    uint8_t  safe_stop;         // 1: 底盘端急停或遥控失联
+    uint8_t  seq;               // 心跳序号
+    uint32_t last_rc_rx_ms;     // 最近一次收到有效心跳 0x303 的时刻 (ms)
+} chassis_board_rx_t;
 
 /* 自瞄视觉通信 CAN 协议（与 sp_vision_25 cboard.cpp 严格一致，挂接在云台 CAN1 <-> 底盘 CAN2 干线） */
 #define VISION_CAN                  hcan1
@@ -243,6 +262,8 @@ extern const motor_measure_t *get_shoot_motor_measure_point(uint8_t i);
 extern void f_TransmitCMDtoG431(bool b_RClost, uint8_t us_ServoAngle1, uint8_t us_ServoAngle2, uint8_t us_ServoAngle3, uint16_t ui_SetFricRPM, uint16_t ui_SetZDTPosition);
 extern void CAN_send_gimbal_imu(fp32 yaw_rad, fp32 gyro_z_rads);
 extern void CAN_send_gimbal_rc_state(int16_t ch0, int16_t ch2, int16_t ch3, uint8_t flags, uint8_t seq);
+extern void get_chassis_board_rx_snapshot(chassis_board_rx_t *dst);
+extern uint8_t board_down_rc_is_lost(void);
 extern void CAN_cmd_vision_quat(const fp32 quat[4]);
 extern void CAN_cmd_vision_feedback(fp32 bullet_speed, uint8_t mode, uint8_t shoot_mode, fp32 ft_angle);
 extern void get_vision_cmd_snapshot(vision_cmd_t *dst);

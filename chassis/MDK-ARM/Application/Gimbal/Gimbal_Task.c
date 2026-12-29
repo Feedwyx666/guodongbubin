@@ -15,7 +15,7 @@ gimbal_para_t gimbal_para;
 static void gimbal_init(gimbal_para_t *gimbal_init_point);
 fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega);
 static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point, const gimbal_board_rx_t *up);
-static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gimbal_board_rx_t *up);
+static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const RC_ctrl_t *rc);
 static void gimbal_control_loop(gimbal_para_t *gimbal_control_loop_point, const gimbal_board_rx_t *up);
 static void gimbal_disable(gimbal_para_t *gimbal_disable_point);
 
@@ -25,21 +25,50 @@ void Gimbal_Task(void const * argument)
 {
     (void)argument;
     gimbal_board_rx_t up_snap;
+    uint8_t down_tx_div = 0u;
+    uint8_t down_tx_seq = 0u;
 
     gimbal_init(&gimbal_para);
     uint32_t prev_wake_tick = osKernelSysTick();
 
     for(;;)
     {
-        /* 1. 原子拷贝双板通信快照，防止 -O3 寄存器缓存与 CAN2 中断跨字段撕裂 */
+        /* 0. 读取底盘本板 USART3 (DBUS) 遥控数据，并以 200Hz (每5ms) 通过 CAN2 0x303 转发给云台 C 板 */
+        const RC_ctrl_t *rc = get_remote_control_point();
+        uint8_t local_safe_stop = (rc == NULL
+                                   || rc_is_lost()
+                                   || RC_data_is_error()
+                                   || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN) ? 1u : 0u;
+
+        if (down_tx_div == 0u)
+        {
+            uint8_t down_flags = 0u;
+            if (local_safe_stop)
+                down_flags |= DOWN_FLAG_SAFE_STOP_BIT;
+            if (rc != NULL)
+            {
+                down_flags |= (uint8_t)(((uint8_t)rc->rc.s[0] & 0x03u) << DOWN_FLAG_S0_SHIFT);
+                down_flags |= (uint8_t)(((uint8_t)rc->rc.s[1] & 0x03u) << DOWN_FLAG_S1_SHIFT);
+            }
+            int16_t ch1 = (rc != NULL && !local_safe_stop) ? rc->rc.ch[GIMBAL_PITCH_CHANNEL] : 0;
+            int16_t ch4 = (rc != NULL && !local_safe_stop) ? rc->rc.ch[SHOOT_CONTROL_CHANNEL] : 0;
+            CAN_send_chassis_rc_state(ch1, ch4, down_flags, down_tx_seq++);
+        }
+        down_tx_div++;
+        if (down_tx_div >= 5u)
+        {
+            down_tx_div = 0u;
+        }
+
+        /* 1. 原子拷贝云台状态/惯导快照，防止 -O3 寄存器缓存与 CAN2 中断跨字段撕裂 */
         get_gimbal_board_rx_snapshot(&up_snap);
         gimbal_feed_back(&gimbal_para, &up_snap);
 
-        /* 2. 六重安全兜底：下电 / 双板RC超时 / 云台IMU超时 / 云台safe_stop / 云台或底盘IMU未完成静止校准 */
+        /* 2. 六重安全兜底：底盘本地急停/失联 / 云台0x302超时 / 云台0x301 IMU超时 / 云台或底盘IMU未完成静止校准 */
         if (get_chassis_mode() == CHASSIS_NO_MOVE
+            || local_safe_stop
             || board_rc_is_lost()
             || board_imu_is_lost()
-            || up_snap.safe_stop
             || !up_snap.imu_ready
             || !get_INS_cali_done())
         {
@@ -48,7 +77,7 @@ void Gimbal_Task(void const * argument)
         }
         else
         {
-            gimbal_set_control(&gimbal_para, &up_snap);
+            gimbal_set_control(&gimbal_para, rc);
             gimbal_control_loop(&gimbal_para, &up_snap);
 
             CAN_cmd_gimbal(gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].give_current,
@@ -151,11 +180,11 @@ static void gimbal_feed_back(gimbal_para_t *gimbal_feed_back_point, const gimbal
     gimbal_feed_back_point->gimbal_motor[0].speed_rpm = gimbal_feed_back_point->gimbal_motor[0].gimbal_motor_point->speed_rpm;
 }
 
-static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gimbal_board_rx_t *up)
+static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const RC_ctrl_t *rc)
 {
     chassis_mode_e mode = get_chassis_mode();
 
-    if (mode == CHASSIS_HEADLESS || mode == CHASSIS_NORMAL || mode == CHASSIS_RECENTER)
+    if ((mode == CHASSIS_HEADLESS || mode == CHASSIS_NORMAL || mode == CHASSIS_RECENTER) && rc != NULL)
     {
         /* 仅当从断电态 (CHASSIS_NO_MOVE) 重新上电切入工作模式时才重锁当前角；
          * 在无头 / 小陀螺 / 跟随工作模式之间切换时保持原世界系目标角无缝锁定 */
@@ -168,7 +197,7 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gi
 
         vision_cmd_t vc_snap;
         get_vision_cmd_snapshot(&vc_snap);
-        uint8_t want_aimbot = (up->s0 == RC_SW_UP
+        uint8_t want_aimbot = (rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP
                                && !vision_is_lost()
                                && vc_snap.control != 0u) ? 1u : 0u;
 
@@ -190,7 +219,7 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const gi
                 gimbal_set_control_point->aimbot_active  = 0u;
             }
 
-            fp32 omega_cmd = gimbal_rc_to_omega(-up->ch0, &gimbal_set_control_point->yaw_omega_filt);
+            fp32 omega_cmd = gimbal_rc_to_omega(-rc->rc.ch[GIMBAL_YAW_CHANNEL], &gimbal_set_control_point->yaw_omega_filt);
             gimbal_set_control_point->yaw_omega_cmd = omega_cmd;
             gimbal_set_control_point->yaw_angle_set = rad_format(gimbal_set_control_point->yaw_angle_set + omega_cmd * YAW_LPF_DT);
 

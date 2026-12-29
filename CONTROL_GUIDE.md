@@ -6,11 +6,12 @@
 
 ## 一、双 C 板总架构与 CAN 通信拓扑
 
-- **DR16 遥控接收机**：接入 **云台 C 板 `USART3 (DBUS)`**（双缓冲解析 + 全通道合法性校验）。
+- **DR16 遥控接收机**：接入 **底盘 C 板 `USART3 (DBUS)`**（双缓冲解析 + 全通道合法性校验，零延迟直控底盘/Yaw/拨弹，经 `0x303` 转发云台）。
 - **底盘 CAN1**：4×底盘 M3508 (`0x200` / `0x201~0x204`) + **Yaw GM6020 (`0x1FE` / `0x205`)** + 拨弹 M3508 (`0x1FF[2..3]` / `0x206`)。
 - **底盘 CAN2 ↔ 云台 CAN1 ↔ 视觉 NUC (USB-to-CAN)**：过滑环双板通信与自瞄视觉共用干线（1 Mbps，零 ID 冲突）：
-  - `0x301`（**1 kHz**，云台 `INS_task` 事件直发）：`float gimbal_yaw (rad)` + `float gimbal_world_gyro_z (rad/s)`
-  - `0x302`（**200 Hz**，云台 `Gimbal_Task`）：`int16 ch0, ch2, ch3` + `flags (safe_stop / s0 / s1 / imu_ready / fric_ready / dm_folded)` + `seq`
+  - `0x301`（**1 kHz**，云台 `INS_task` → 底盘）：`float gimbal_yaw (rad)` + `float gimbal_world_gyro_z (rad/s)`
+  - `0x302`（**200 Hz**，云台 `Gimbal_Task` → 底盘）：云台 `flags (safe_stop / imu_ready / fric_ready / dm_folded)` + `seq`
+  - `0x303`（**200 Hz**，底盘 `Gimbal_Task` → 云台）：底盘本地 DR16 转发 `int16 ch1, ch4` + `flags (safe_stop / s0 / s1)` + `seq`
   - `0x0FF`（**NUC → 双板同步直收**）：`sp_vision_25` 下发 `control, shoot, yaw×1e4, pitch×1e4, dist×1e4`（`200 ms` 离线自动退出）
   - `0x100`（**500 Hz**，云台 `INS_task` → NUC）：上报云台四元数 `[x, y, z, w] × 1e4`
   - `0x101`（**40 Hz**，云台 `Gimbal_Task` → NUC）：上报弹速与自瞄开关状态（`s[0]=UP` 为 `auto_aim`）

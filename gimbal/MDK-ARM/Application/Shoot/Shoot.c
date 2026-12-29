@@ -171,11 +171,9 @@ static void fric_force_stop(void)
     CAN_cmd_shoot(0, 0, 0);
 }
 
-/* 长按 CH5 (rc.ch[4]) 满 500ms 开启摩擦轮，松开立即关闭 */
-static void fric_update_ch5_state(const RC_ctrl_t *rc)
+/* 长按 CH5 (底盘转发 0x303 的 ch4) 满 500ms 开启摩擦轮，松开立即关闭 */
+static void fric_update_ch5_state(int16_t ch5)
 {
-    int16_t ch5 = rc->rc.ch[SHOOT_CONTROL_CHANNEL];
-
     switch (us_CH5HoldStatus)
     {
         case CH5_NOTHOLD:
@@ -226,7 +224,7 @@ static void fric_update_ch5_state(const RC_ctrl_t *rc)
 void Shoot_Task(void const * argument)
 {
     (void)argument;
-    const RC_ctrl_t *rc = get_remote_control_point();
+    chassis_board_rx_t down_snap;
 
     fric_motor_init();
     Buzzer_Music_Init();
@@ -239,12 +237,12 @@ void Shoot_Task(void const * argument)
         float tx[10];
 
         Buzzer_Music_Tick_1ms();
-        rc = get_remote_control_point();
+        get_chassis_board_rx_snapshot(&down_snap);
 
-        /* 最高优先级：遥控器下电、断联或数据出错时立即断输出 */
-        if (rc_is_lost()
-            || RC_data_is_error()
-            || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+        /* 最高优先级：双板 0x303 断联、底盘遥控失联/急停时立即断摩擦轮输出 */
+        if (board_down_rc_is_lost()
+            || down_snap.safe_stop
+            || down_snap.s0 == RC_SW_DOWN)
         {
             fric_force_stop();
 #if FRIC_SIN_TEST_ENABLE
@@ -253,7 +251,7 @@ void Shoot_Task(void const * argument)
         }
         else
         {
-            fric_update_ch5_state(rc);
+            fric_update_ch5_state(down_snap.ch4);
 
             if (!b_FricStatus)
             {

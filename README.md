@@ -27,15 +27,16 @@ guodongbubin/
 | **云台 CAN2** (1 Mbps) | 摩擦轮 × 2 (ID 1 & ID 2) | `0x200` 字节 `[0..3]` (`±16384`) | `0x201` / `0x202` | 云台 `Shoot_Task` (1 kHz) |
 | **云台 CAN2** (1 Mbps) | 达妙上关节 `DM-J4310` (ID 1) + 下关节 `DM-J4340` (ID 2) | `0x001` / `0x002` (MIT) | `0x11` / `0x12` | 云台 `DM_Motor_Task` (200 Hz) |
 
-- **遥控接收**：DT7 / DR16 接收机插在 **云台 C 板 `USART3 (DBUS)`**，经 `0x302` 同步到底盘，双板各自具备超时断联、帧合法性校验与滚动心跳冻结保护（`100 ms` / `50 ms`）。
+- **遥控接收**：DT7 / DR16 接收机插在 **底盘 C 板 `USART3 (DBUS)`**，底盘直读零延迟控车/Yaw/拨弹，并以 `200 Hz` 经 `0x303` 转发至云台控摩擦轮与达妙；双板均具备超时断联、帧合法性校验与滚动心跳冻结保护（`100 ms` / `50 ms`）。
 - **波形调试**：底盘 C 板 `USART6 DMA (921600 bps)` 输出 **VOFA+ `JustFloat`** 10 通道同拍联合遥测。
 
 ### 双板与视觉自瞄 CAN 通信协议（云台 CAN1 ↔ 底盘 CAN2 ↔ 视觉 NUC）
 
 | 帧 ID | 周期与触发源 | 字节布局（8 Bytes） | 作用 |
 | :--- | :--- | :--- | :--- |
-| **`0x301`** | **1 kHz**（云台 `INS_task` 事件直发） | `[0..3]` `float gimbal_yaw` (rad)<br>`[4..7]` `float gimbal_world_gyro_z` (rad/s) | 云台惯导世界系绝对航向角与四元数投影世界系竖直轴角速度 |
-| **`0x302`** | **200 Hz**（云台 `Gimbal_Task`） | `[0..1]` `ch0`、`[2..3]` `ch2`、`[4..5]` `ch3`<br>`[6]` `flags` (`safe_stop / s0 / s1 / imu_ready / fric_ready / dm_folded`)、`[7]` `seq` | 同步遥控通道、拨杆、惯导就绪、摩擦轮就绪、达妙折叠态及滚动心跳 |
+| **`0x301`** | **1 kHz**（云台 `INS_task` → 底盘） | `[0..3]` `float gimbal_yaw` (rad)<br>`[4..7]` `float gimbal_world_gyro_z` (rad/s) | 云台惯导世界系绝对航向角与四元数投影世界系竖直轴角速度 |
+| **`0x302`** | **200 Hz**（云台 `Gimbal_Task` → 底盘） | `[0..5]` 保留、`[6]` `flags` (`safe_stop / imu_ready / fric_ready / dm_folded`)、`[7]` `seq` | 同步云台惯导就绪、摩擦轮就绪、达妙折叠态及滚动心跳 |
+| **`0x303`** | **200 Hz**（底盘 `Gimbal_Task` → 云台） | `[0..1]` `int16 ch1`、`[2..3]` `int16 ch4`<br>`[4]` `flags` (`safe_stop / s0 / s1`)、`[5..6]` `0`、`[7]` `seq` | 底盘转发本地 DR16 遥控通道（Pitch 摇杆、左拨轮、急停/拨杆）与滚动心跳给云台 |
 | **`0x0FF`** | **视觉 NUC → 双板同收** | `[0]` `control`、`[1]` `shoot`、`[2..3]` `yaw×1e4`<br>`[4..5]` `pitch×1e4`、`[6..7]` `dist×1e4` (大端 `int16`) | `sp_vision_25` 下发世界系绝对目标角与开火建议（底盘直收控 Yaw、云台直收控达妙 Pitch，`200 ms` 超时自动退回手动） |
 | **`0x100`** | **500 Hz**（云台 `INS_task` → NUC） | `[0..7]` `int16 × 4` 四元数 `[x, y, z, w] × 1e4` | 上报云台 BMI088 姿态四元数供视觉 EKF 与时间同步 |
 | **`0x101`** | **40 Hz**（云台 `Gimbal_Task` → NUC） | `[0..1]` `bullet_speed×1e2`、`[2]` `mode`、`[3]` `shoot_mode`、`[4..5]` `ft_angle` (`DLC=6`) | 上报弹速与自瞄开关状态（右拨杆上档 `mode=1`） |

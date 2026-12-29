@@ -369,6 +369,30 @@ uint8_t board_imu_is_lost(void)
     return ((HAL_GetTick() - last_ms) > BOARD_IMU_TIMEOUT_MS) ? 1u : 0u;
 }
 
+/**
+  * @brief          底盘 CAN2 -> 云台 CAN1 转发底盘本地 DR16 遥控通道与状态 (0x303, 200Hz)
+  *                 [0..1]=ch1(Pitch), [2..3]=ch4(拨轮), [4]=flags(safe_stop/s0/s1), [5..6]=0, [7]=seq
+  */
+void CAN_send_chassis_rc_state(int16_t ch1, int16_t ch4, uint8_t flags, uint8_t seq)
+{
+    CAN_TxHeaderTypeDef tx_msg;
+    uint8_t tx_data[8];
+    tx_msg.StdId = CAN_DOWN_TO_UP_RC_ID;
+    tx_msg.IDE = CAN_ID_STD;
+    tx_msg.RTR = CAN_RTR_DATA;
+    tx_msg.DLC = 0x08;
+    tx_msg.TransmitGlobalTime = DISABLE;
+    tx_data[0] = (uint8_t)(ch1 >> 8);
+    tx_data[1] = (uint8_t)(ch1 & 0xFF);
+    tx_data[2] = (uint8_t)(ch4 >> 8);
+    tx_data[3] = (uint8_t)(ch4 & 0xFF);
+    tx_data[4] = flags;
+    tx_data[5] = 0u;
+    tx_data[6] = 0u;
+    tx_data[7] = seq;
+    (void)can_tx_safe(&BOARD_COMM_CAN, &tx_msg, tx_data);
+}
+
 void get_vision_cmd_snapshot(vision_cmd_t *dst)
 {
     if (dst == NULL)

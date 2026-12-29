@@ -18,8 +18,8 @@ chassis_para_t chassis_para;
 
 static void f_ChassisInit(chassis_para_t *chassis_set_control_point);
 static void f_CMDShootMotorCurrent(chassis_para_t *chassis_set_mode_point);
-static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const gimbal_board_rx_t *up);
-static void chassis_set_speed(chassis_para_t *chassis_set_control_point, const gimbal_board_rx_t *up);
+static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const RC_ctrl_t *rc);
+static void chassis_set_speed(chassis_para_t *chassis_set_control_point, const RC_ctrl_t *rc);
 static void chassis_calculate_wheelspeed(chassis_para_t *chassis_set_control_point);
 
 static fp32 ramp_step_to(fp32 current, fp32 target, fp32 step)
@@ -34,7 +34,6 @@ static fp32 ramp_step_to(fp32 current, fp32 target, fp32 step)
 void Motor_Task(void const * argument)
 {
     (void)argument;
-    gimbal_board_rx_t up_snap;
 
     f_ChassisInit(&chassis_para);
     uint32_t prev_wake_tick = osKernelSysTick();
@@ -42,10 +41,9 @@ void Motor_Task(void const * argument)
     for(;;)
     {
         pm_ChassisRCPoint = get_remote_control_point();
-        get_gimbal_board_rx_snapshot(&up_snap);
 
-        chassis_set_mode(&chassis_para, &up_snap);
-        chassis_set_speed(&chassis_para, &up_snap);
+        chassis_set_mode(&chassis_para, pm_ChassisRCPoint);
+        chassis_set_speed(&chassis_para, pm_ChassisRCPoint);
         chassis_calculate_wheelspeed(&chassis_para);
         f_CMDShootMotorCurrent(&chassis_para);
 
@@ -84,22 +82,33 @@ static void chassis_headless_set_control(const int16_t *rc_ch, chassis_twist_t *
     speed_cmd_point->vy = fx * s - fy * c;
 }
 
-/* 正交拨杆操作逻辑：
- * - 右拨杆 s0：下=全局下电急停，中=手动模式(关自瞄)，上=开启自瞄许可
- * - 左拨杆 s1：上=无头+小陀螺，中=无头(关小陀螺)，下=底盘跟随(关小陀螺) */
-static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const gimbal_board_rx_t *up)
+/* 正交拨杆操作逻辑（DR16 接收机直连底盘 C 板 USART3）：
+ * - 右拨杆 s[0]：下=全局下电急停，中=手动模式(关自瞄)，上=开启自瞄许可
+ * - 左拨杆 s[1]：上=无头+小陀螺，中=无头(关小陀螺)，下=底盘跟随(关小陀螺) */
+static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const RC_ctrl_t *rc)
 {
-    if (up->s1 == RC_SW_UP)
+    /* 最高优先级安全仲裁：底盘本地遥控失联、数据异常或右拨杆下档急停 -> 强制断电 */
+    if (rc == NULL
+        || rc_is_lost()
+        || RC_data_is_error()
+        || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+    {
+        chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
+        chassis_set_mode_point->chassis_spin = SPIN_OFF;
+        return;
+    }
+
+    if (rc->rc.s[CHASSIS_MODE_CHANNEL] == RC_SW_UP)
     {
         chassis_set_mode_point->chassis_mode = CHASSIS_HEADLESS;
         chassis_set_mode_point->chassis_spin = SPIN_ON;
     }
-    else if (up->s1 == RC_SW_MID)
+    else if (rc->rc.s[CHASSIS_MODE_CHANNEL] == RC_SW_MID)
     {
         chassis_set_mode_point->chassis_mode = CHASSIS_HEADLESS;
         chassis_set_mode_point->chassis_spin = SPIN_OFF;
     }
-    else if (up->s1 == RC_SW_DOWN)
+    else if (rc->rc.s[CHASSIS_MODE_CHANNEL] == RC_SW_DOWN)
     {
         chassis_set_mode_point->chassis_mode = CHASSIS_RECENTER;
         chassis_set_mode_point->chassis_spin = SPIN_OFF;
@@ -109,27 +118,22 @@ static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const gimba
         chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
         chassis_set_mode_point->chassis_spin = SPIN_OFF;
     }
-
-    /* 最高优先级安全仲裁：云台端下电/遥控失联，或双板 CAN 通信超时 -> 强制断电 */
-    if (board_rc_is_lost()
-        || up->safe_stop
-        || up->s0 == RC_SW_DOWN)
-    {
-        chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
-        chassis_set_mode_point->chassis_spin = SPIN_OFF;
-    }
 }
 
-static void chassis_set_speed(chassis_para_t *c, const gimbal_board_rx_t *up)
+static void chassis_set_speed(chassis_para_t *c, const RC_ctrl_t *rc)
 {
     const fp32 yaw_rel_raw = *get_gimbal_yaw_relative_angle_point();
     const uint8_t yaw_6020_online = motor_is_online(get_gimbal_motor_measure_point(GIMBAL_YAW_MOTOR), MOTOR_OFFLINE_TIMEOUT_MS);
 
-    /* 双板通道二次死区兜底，防止摇杆轻微零漂造成蠕动 */
-    int16_t ch2 = (up->ch2 > -RC_MIN_LIMIT && up->ch2 < RC_MIN_LIMIT) ? 0 : up->ch2;
-    int16_t ch3 = (up->ch3 > -RC_MIN_LIMIT && up->ch3 < RC_MIN_LIMIT) ? 0 : up->ch3;
+    int16_t raw_ch0 = (rc != NULL) ? rc->rc.ch[0] : 0;
+    int16_t raw_ch2 = (rc != NULL) ? rc->rc.ch[2] : 0;
+    int16_t raw_ch3 = (rc != NULL) ? rc->rc.ch[3] : 0;
 
-    c->rc_ch[0] = up->ch0;
+    /* 摇杆死区兜底，防止轻微零漂造成蠕动 */
+    int16_t ch2 = (raw_ch2 > -RC_MIN_LIMIT && raw_ch2 < RC_MIN_LIMIT) ? 0 : raw_ch2;
+    int16_t ch3 = (raw_ch3 > -RC_MIN_LIMIT && raw_ch3 < RC_MIN_LIMIT) ? 0 : raw_ch3;
+
+    c->rc_ch[0] = raw_ch0;
     c->rc_ch[1] = 0;
     c->rc_ch[2] = ch2;
     c->rc_ch[3] = ch3;
@@ -263,7 +267,7 @@ static void calculate_chassis_motor_current(chassis_para_t *c)
 
 static void f_CMDShootMotorCurrent(chassis_para_t *chassis_set_mode_point)
 {
-    if (chassis_set_mode_point->chassis_mode == CHASSIS_NO_MOVE || board_rc_is_lost())
+    if (chassis_set_mode_point->chassis_mode == CHASSIS_NO_MOVE || rc_is_lost() || RC_data_is_error())
     {
         CAN_cmd_shoot_motor(0, 0, 0, 0);
         for (uint8_t i = 0; i < 4u; i++)

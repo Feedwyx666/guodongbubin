@@ -34,16 +34,22 @@
 #define CAN_G431_TX_ID 0x500
 
 /* 双板通信帧 ID（底盘 CAN2 <-> 云台 CAN1） */
-#define CAN_UP_TO_DOWN_IMU_ID   0x301   // 1kHz: float gimbal_yaw + float gimbal_gyro_z
-#define CAN_UP_TO_DOWN_RC_ID    0x302   // 200Hz: int16 ch0, ch2, ch3 + flags + seq
+#define CAN_UP_TO_DOWN_IMU_ID   0x301   // 云台->底盘 1kHz: float gimbal_yaw + float gimbal_world_gyro_z
+#define CAN_UP_TO_DOWN_RC_ID    0x302   // 云台->底盘 200Hz: 云台状态标志 (imu_ready/fric_ready/dm_folded) + 心跳 seq
+#define CAN_DOWN_TO_UP_RC_ID    0x303   // 底盘->云台 200Hz: 底盘本地 DR16 转发 (ch1, ch4, flags[safe_stop/s0/s1], seq)
 
-/* 0x302 flags 位定义 */
-#define UP_FLAG_SAFE_STOP_BIT   (1u << 0)  // 1: 急停/遥控失联/数据异常
-#define UP_FLAG_S0_SHIFT        1u         // 2bit: 右拨杆 s[0] (0~3)
-#define UP_FLAG_S1_SHIFT        3u         // 2bit: 左拨杆 s[1] (0~3)
+/* 0x302 (云台->底盘) flags 位定义 */
+#define UP_FLAG_SAFE_STOP_BIT   (1u << 0)  // 1: 云台端急停回显
+#define UP_FLAG_S0_SHIFT        1u         // 2bit: 保留/回显 s[0]
+#define UP_FLAG_S1_SHIFT        3u         // 2bit: 保留/回显 s[1]
 #define UP_FLAG_IMU_READY_BIT   (1u << 5)  // 1: 云台惯导零漂校准完成
-#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 云台摩擦轮转速达标就绪，允许底盘拨弹
+#define UP_FLAG_FRIC_READY_BIT  (1u << 6)  // 1: 云台摩擦轮启动就绪，允许底盘拨弹
 #define UP_FLAG_DM_FOLDED_BIT   (1u << 7)  // 1: 达妙处于折叠/升降过渡态（非顶位锁定），用于云台惯量增益调度
+
+/* 0x303 (底盘->云台) flags 位定义 */
+#define DOWN_FLAG_SAFE_STOP_BIT (1u << 0)  // 1: 底盘本地遥控失联/数据异常/右拨杆急停
+#define DOWN_FLAG_S0_SHIFT      1u         // 2bit: 右拨杆 s[0] (上=自瞄, 中=手动, 下=急停)
+#define DOWN_FLAG_S1_SHIFT      3u         // 2bit: 左拨杆 s[1] (上=无头+小陀螺, 中=无头, 下=底盘跟随)
 
 #define BOARD_RC_TIMEOUT_MS     100u    // 超过 100ms 未收到有效云台 0x302 判双板断联
 #define BOARD_IMU_TIMEOUT_MS    50u     // 超过 50ms 未收到云台 0x301 判云台惯导断联
@@ -266,6 +272,7 @@ extern const volatile gimbal_board_rx_t *get_gimbal_board_rx_point(void);
 extern void get_gimbal_board_rx_snapshot(gimbal_board_rx_t *dst);
 extern uint8_t board_rc_is_lost(void);
 extern uint8_t board_imu_is_lost(void);
+extern void CAN_send_chassis_rc_state(int16_t ch1, int16_t ch4, uint8_t flags, uint8_t seq);
 extern void get_vision_cmd_snapshot(vision_cmd_t *dst);
 extern uint8_t vision_is_lost(void);
 extern uint8_t motor_is_online(const motor_measure_t *motor, uint32_t timeout_ms);

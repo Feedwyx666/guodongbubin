@@ -184,14 +184,18 @@ void Shoot_Task(void const * argument)
     {
         int16_t cur_trigger = 0;
         gimbal_board_rx_t up_snap;
+        const RC_ctrl_t *rc = get_remote_control_point();
 
         Buzzer_Music_Tick_1ms();
         get_gimbal_board_rx_snapshot(&up_snap);
 
-        /* 最高优先级：双板通信断联、云台急停/遥控失联 -> 立即断拨弹电流 */
-        if (board_rc_is_lost()
-            || up_snap.safe_stop
-            || up_snap.s0 == RC_SW_DOWN)
+        /* 最高优先级：底盘本地遥控失联/急停 或 云台0x302通信断联 -> 立即断拨弹电流 */
+        if (rc == NULL
+            || rc_is_lost()
+            || RC_data_is_error()
+            || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN
+            || board_rc_is_lost()
+            || up_snap.safe_stop)
         {
             shoot_force_stop();
         }
@@ -203,7 +207,7 @@ void Shoot_Task(void const * argument)
             CAN_cmd_trigger(0);
         }
 #if AIMBOT_AUTO_FIRE_ENABLE
-        else if (up_snap.s0 == RC_SW_UP)
+        else if (rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP)
         {
             vision_cmd_t vc_snap;
             get_vision_cmd_snapshot(&vc_snap);

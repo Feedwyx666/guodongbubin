@@ -44,6 +44,10 @@ extern CAN_HandleTypeDef hcan2;
 motor_measure_t motor_chassis[8];
 motor_measure_t motor_gimbal[8];
 static volatile vision_cmd_t vision_cmd = {0};
+static volatile chassis_board_rx_t chassis_board_rx = {0};
+static volatile uint8_t s_last_down_seq = 0;
+static volatile uint8_t s_down_seq_inited = 0;
+static volatile uint8_t s_down_seq_stuck_cnt = 0;
 
 static int16_t vision_scale_i16(fp32 val, fp32 scale)
 {
@@ -116,6 +120,33 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
                     vision_cmd.horizon_distance = (fp32)(int16_t)((uint16_t)rx_data[6] << 8 | rx_data[7]) * 1e-4f;
                     vision_cmd.last_rx_ms       = HAL_GetTick();
                     break;
+                case CAN_DOWN_TO_UP_RC_ID:
+                {
+                    uint8_t flags  = rx_data[4];
+                    uint8_t rx_seq = rx_data[7];
+
+                    chassis_board_rx.ch1       = (int16_t)((uint16_t)rx_data[0] << 8 | rx_data[1]);
+                    chassis_board_rx.ch4       = (int16_t)((uint16_t)rx_data[2] << 8 | rx_data[3]);
+                    chassis_board_rx.safe_stop = (flags & DOWN_FLAG_SAFE_STOP_BIT) ? 1u : 0u;
+                    chassis_board_rx.s0        = (flags >> DOWN_FLAG_S0_SHIFT) & 0x03u;
+                    chassis_board_rx.s1        = (flags >> DOWN_FLAG_S1_SHIFT) & 0x03u;
+                    chassis_board_rx.seq       = rx_seq;
+
+                    /* 滚动心跳校验：防止底盘端死循环重发同一序号陈旧帧 */
+                    if (!s_down_seq_inited || rx_seq != s_last_down_seq)
+                    {
+                        s_down_seq_inited = 1u;
+                        s_last_down_seq = rx_seq;
+                        s_down_seq_stuck_cnt = 0u;
+                        chassis_board_rx.last_rc_rx_ms = HAL_GetTick();
+                    }
+                    else if (s_down_seq_stuck_cnt < 20u)
+                    {
+                        s_down_seq_stuck_cnt++;
+                        chassis_board_rx.last_rc_rx_ms = HAL_GetTick();
+                    }
+                    break;
+                }
                 default:
                     break;
             }
@@ -400,6 +431,31 @@ void get_vision_cmd_snapshot(vision_cmd_t *dst)
     {
         __enable_irq();
     }
+}
+
+void get_chassis_board_rx_snapshot(chassis_board_rx_t *dst)
+{
+    if (dst == NULL)
+    {
+        return;
+    }
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    *dst = chassis_board_rx;
+    if (!primask)
+    {
+        __enable_irq();
+    }
+}
+
+uint8_t board_down_rc_is_lost(void)
+{
+    uint32_t last_ms = chassis_board_rx.last_rc_rx_ms;
+    if (last_ms == 0u)
+    {
+        return 1u;
+    }
+    return ((HAL_GetTick() - last_ms) > BOARD_DOWN_RC_TIMEOUT_MS) ? 1u : 0u;
 }
 
 uint8_t vision_is_lost(void)
