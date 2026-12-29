@@ -176,12 +176,12 @@ static void chassis_set_speed(chassis_para_t *c, const RC_ctrl_t *rc)
 
         case CHASSIS_RECENTER:
         {
-            /* 6020 在线校验：防止 6020 CAN 掉线 (ecd=0) 时车头对着假零点疯转 */
-            if (!yaw_6020_online)
+            /* 6020 在线且 Yaw 闭环已使能校验：防止 6020 掉线或未使能（云台随底盘摩擦同转）时底盘跟随无限疯转像小陀螺 */
+            if (!yaw_6020_online || !gimbal_is_active())
             {
                 PID_clear(&c->follow_pid);
                 c->chassis_speed_cmd.vx = (fp32)ch3;
-                c->chassis_speed_cmd.vy = 0.0f;
+                c->chassis_speed_cmd.vy = -(fp32)ch2;
                 c->chassis_speed_cmd.wz = 0.0f;
                 break;
             }

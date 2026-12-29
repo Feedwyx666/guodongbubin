@@ -116,9 +116,14 @@ void INS_task(void const * argument)
     {
         osDelay(100);
     }
-    while(ist8310_init())
+    /* IST8310 磁力计当前未参与姿态解算，限制重试次数防止 I2C 异常永久卡死云台 INS_task 与 0x301 发送 */
+    for (uint8_t mag_retry = 0u; mag_retry < 5u; mag_retry++)
     {
-        osDelay(100);
+        if (ist8310_init() == 0)
+        {
+            break;
+        }
+        osDelay(20);
     }
 
     /* 启动 BMI088 加热电阻 PWM 通道 (TIM10_CH1) */

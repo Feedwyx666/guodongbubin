@@ -11,6 +11,8 @@
 #include <math.h>
 
 gimbal_para_t gimbal_para;
+static volatile uint8_t s_gimbal_active = 0u;
+volatile uint8_t g_yaw_disable_mask = 0u; /* bit0:本地下电/失联 bit1:云台0x302超时 bit2:云台0x301超时 bit3:云台IMU未校准 */
 
 static void gimbal_init(gimbal_para_t *gimbal_init_point);
 fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega);
@@ -64,19 +66,23 @@ void Gimbal_Task(void const * argument)
         get_gimbal_board_rx_snapshot(&up_snap);
         gimbal_feed_back(&gimbal_para, &up_snap);
 
-        /* 2. 六重安全兜底：底盘本地急停/失联 / 云台0x302超时 / 云台0x301 IMU超时 / 云台或底盘IMU未完成静止校准 */
-        if (get_chassis_mode() == CHASSIS_NO_MOVE
-            || local_safe_stop
-            || board_rc_is_lost()
-            || board_imu_is_lost()
-            || !up_snap.imu_ready
-            || !get_INS_cali_done())
+        /* 2. 安全兜底（按位记录原因供 Keil/VOFA 快速排查；底盘 IMU 未校准时仅关闭前馈，不锁死 Yaw 闭环） */
+        uint8_t disable_mask = 0u;
+        if (get_chassis_mode() == CHASSIS_NO_MOVE || local_safe_stop) disable_mask |= (1u << 0);
+        if (board_rc_is_lost())                                       disable_mask |= (1u << 1);
+        if (board_imu_is_lost())                                      disable_mask |= (1u << 2);
+        if (!up_snap.imu_ready)                                       disable_mask |= (1u << 3);
+        g_yaw_disable_mask = disable_mask;
+
+        if (disable_mask != 0u)
         {
+            s_gimbal_active = 0u;
             gimbal_disable(&gimbal_para);
             CAN_cmd_gimbal(0, 0);
         }
         else
         {
+            s_gimbal_active = 1u;
             gimbal_set_control(&gimbal_para, rc);
             gimbal_control_loop(&gimbal_para, &up_snap);
 
@@ -87,7 +93,7 @@ void Gimbal_Task(void const * argument)
         /* 3. VOFA+ 10通道同拍遥测（置于控制环之后，保证目标与反馈严格同拍对齐，无 1ms 相位错位）：
          * tx[0..2]: Yaw 6020  (世界系目标转速rpm, 云台IMU世界系实际转速rpm, 位置环输出 pos_out)
          * tx[3..5]: 拨弹 3508 (目标转速, 实际转速, 输出电流)
-         * tx[6..9]: 双板状态  (云台Yaw deg, 相对角yaw_rel deg, 底盘gyro_z rpm, 状态码 imu*10+fric) */
+         * tx[6..9]: 双板状态  (云台Yaw deg, 相对角yaw_rel deg, 底盘gyro_z rpm, 正常为 aimbot*100+imu*10+fric，失能时为 -disable_mask) */
         tx[0] = gimbal_para.gimbal_motor[GIMBAL_YAW_MOTOR].speed_set;
         tx[1] = gimbal_para.yaw_world_gyro_rads * RADS_TO_RPM;
         tx[2] = gimbal_para.yaw_pos_out;
@@ -97,7 +103,9 @@ void Gimbal_Task(void const * argument)
         tx[6] = gimbal_para.yaw_angle_ins * (180.0f / PI);
         tx[7] = gimbal_para.yaw_relatively_angle * (180.0f / PI);
         tx[8] = (CHASSIS_IMU_YAW_SIGN * gimbal_para.gimbal_ins_gyro_point[2]) * RADS_TO_RPM;
-        tx[9] = (fp32)(gimbal_para.aimbot_active * 100u + up_snap.imu_ready * 10u + up_snap.fric_ready);
+        tx[9] = (disable_mask != 0u)
+                ? -(fp32)disable_mask
+                : (fp32)(gimbal_para.aimbot_active * 100u + up_snap.imu_ready * 10u + up_snap.fric_ready);
 
         vofa_transmit(tx);
 
@@ -307,8 +315,10 @@ static void gimbal_control_loop(gimbal_para_t *g, const gimbal_board_rx_t *up)
     g->lpf_y2 = g->lpf_y1;
     g->lpf_y1 = lpf_pid_cur;
 
-    /* 5. 底盘陀螺仪无缝死区 + 开环库仑动摩擦力前馈（旁路 18Hz 低通消除 ~12ms 滞后，保留进 35Hz 陷波防拨响皮带） */
-    fp32 chassis_gyro_z = CHASSIS_IMU_YAW_SIGN * g->gimbal_ins_gyro_point[2];
+    /* 5. 底盘陀螺仪无缝死区 + 开环库仑动摩擦力前馈（底盘 IMU 未校准完成时前馈置 0，不影响 Yaw 闭环使能） */
+    fp32 chassis_gyro_z = get_INS_cali_done()
+                          ? (CHASSIS_IMU_YAW_SIGN * g->gimbal_ins_gyro_point[2])
+                          : 0.0f;
     g->chassis_gyro_z_filt += GIMBAL_YAW_GYRO_LPF_ALPHA * (chassis_gyro_z - g->chassis_gyro_z_filt);
 
     fp32 gyro_ff = 0.0f;
@@ -380,4 +390,9 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
 const fp32 *get_gimbal_yaw_relative_angle_point(void)
 {
     return &gimbal_para.yaw_relatively_angle;
+}
+
+uint8_t gimbal_is_active(void)
+{
+    return s_gimbal_active;
 }

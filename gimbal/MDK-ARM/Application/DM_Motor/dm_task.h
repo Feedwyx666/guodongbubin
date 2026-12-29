@@ -98,5 +98,6 @@ typedef enum
 extern motor_t dm_motor_4340, dm_motor_4310;
 extern volatile dm_lift_state_e dm_lift_state;
 extern volatile fp32 dm_pitch_offset;
+extern volatile uint8_t g_dm_disable_mask;
 
 #endif

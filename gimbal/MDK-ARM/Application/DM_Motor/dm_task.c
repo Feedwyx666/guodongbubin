@@ -20,6 +20,7 @@ motor_t dm_motor_4340, dm_motor_4310;
 fp32 theta = 0.0f;
 volatile dm_lift_state_e dm_lift_state = DM_STATE_DISABLED;
 volatile fp32 dm_pitch_offset = 0.0f;
+volatile uint8_t g_dm_disable_mask = 0u; /* bit0:0x303断联 bit1:急停 bit2:云台IMU未校准 bit3:4340离线 bit4:4310离线 */
 const RC_ctrl_t *pm_GimbalRCPoint = NULL;
 
 static dm_ch4_state_e ch4_state = DM_CH4_IDLE;
@@ -382,11 +383,21 @@ void DM_Motor_Task(void const * argument)
                 imu_pitch_corr = 0.0f;
                 recover_div = 0u;
 
-                uint8_t both_online = (dm4310_is_online(&dm_motor_4340, DM_OFFLINE_TIMEOUT_MS)
-                                       && dm4310_is_online(&dm_motor_4310, DM_OFFLINE_TIMEOUT_MS));
+                uint8_t m4340_online = dm4310_is_online(&dm_motor_4340, DM_OFFLINE_TIMEOUT_MS);
+                uint8_t m4310_online = dm4310_is_online(&dm_motor_4310, DM_OFFLINE_TIMEOUT_MS);
+                uint8_t both_online  = (m4340_online && m4310_online) ? 1u : 0u;
+                uint8_t ins_done     = get_INS_cali_done();
+
+                uint8_t dm_mask = 0u;
+                if (board_down_rc_is_lost())                          dm_mask |= (1u << 0);
+                if (down_snap.safe_stop || down_snap.s0 == RC_SW_DOWN) dm_mask |= (1u << 1);
+                if (!ins_done)                                        dm_mask |= (1u << 2);
+                if (!m4340_online)                                    dm_mask |= (1u << 3);
+                if (!m4310_online)                                    dm_mask |= (1u << 4);
+                g_dm_disable_mask = dm_mask;
 
                 /* 必须同时满足：1.非急停 2.云台 IMU 静止零偏校准已完成 3.双电机均已上电在线回传真实角度 */
-                if (safe_stop || !get_INS_cali_done() || !both_online)
+                if (safe_stop || !ins_done || !both_online)
                 {
                     dm4310_disable(&hcan2, &dm_motor_4310);
                     dm4310_disable(&hcan2, &dm_motor_4340);

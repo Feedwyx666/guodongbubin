@@ -158,9 +158,8 @@ typedef struct
 
 } gimbal_para_t;
 
-
+extern volatile uint8_t g_yaw_disable_mask;
 const fp32 *get_gimbal_yaw_relative_angle_point(void);
-
-
+uint8_t gimbal_is_active(void);
 
 #endif
