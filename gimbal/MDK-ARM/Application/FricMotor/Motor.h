@@ -8,50 +8,41 @@
 #include "remote_control.h"
 #include <stdbool.h>
 
-
-
-#define InitialShootRPM 9500
-
-#define SHOOT_MOTOR_MAX_OUT 16384.0f
-#define SHOOT_MOTOR_PID_KP 7.5f
-#define SHOOT_MOTOR_PID_KI 0.15f
-#define SHOOT_MOTOR_PID_KD 1.5f
-#define SHOOT_MOTOR_MAX_IOUT 5000.0f
-
+/* é•¿æŒ‰ CH5 (rc.ch[4]) æ‘©æ“¦è½®çŠ¶æ€æœºï¼ˆä¾›äº‘å°æ¿ Shoot.c ä½¿ç”¨ï¼‰ */
 #define CH5_NOTHOLD 0
 #define CH5_HOLDING 1
 #define CH5_SIGNALTOSHOOT 2
 
 typedef enum
 {
-	CHASSIS_NO_MOVE = 0,		// ¶Ïµç£¬ÓÒ²¦¸ËÏòÏÂ
-	CHASSIS_HEADLESS,			// ÎŞÍ·Ä£Ê½£¬×ó²¦¸ËÏòÉÏ
-	CHASSIS_NORMAL,				// ÆÕÍ¨Ä£Ê½£¬×ó²¦¸Ë¾ÓÖĞ
-	CHASSIS_RECENTER,			// »ØÕıÄ£Ê½£¬×ó²¦¸ËÏòÏÂ
+	CHASSIS_NO_MOVE = 0,		// æ–­ç”µï¼Œå³æ‹¨æ†å‘ä¸‹
+	CHASSIS_HEADLESS,			// æ— å¤´æ¨¡å¼ï¼Œå·¦æ‹¨æ†å‘ä¸Š
+	CHASSIS_NORMAL,				// æ™®é€šæ¨¡å¼ï¼Œå·¦æ‹¨æ†å±…ä¸­
+	CHASSIS_RECENTER,			// å›æ­£æ¨¡å¼ï¼Œå·¦æ‹¨æ†å‘ä¸‹
 } chassis_mode_e;
 
 typedef enum
 {
-	SPIN_OFF = 0,				// ²»Ğı×ª£¬ÓÒ²¦¸Ë¾ÓÖĞ
-	SPIN_ON,					// Ğ¡ÍÓÂİ£¬ÓÒ²¦¸ËÏòÉÏ
+	SPIN_OFF = 0,				// ä¸æ—‹è½¬ï¼Œå³æ‹¨æ†å±…ä¸­
+	SPIN_ON,					// å°é™€èºï¼Œå³æ‹¨æ†å‘ä¸Š
 } chassis_spin_e;
 
-// µ×ÅÌÆ½ÒÆËÙ¶È£¨³µÌå×ø±êÏµ£©
+// åº•ç›˜å¹³ç§»é€Ÿåº¦ï¼ˆè½¦ä½“åæ ‡ç³»ï¼‰
 typedef struct
 {
-	fp32 vx;					// Ç°½ø·½Ïò
-	fp32 vy;					// ºáÒÆ·½Ïò
-	fp32 wz;					// ×Ô×ª·½Ïò
+	fp32 vx;					// å‰è¿›æ–¹å‘
+	fp32 vy;					// æ¨ªç§»æ–¹å‘
+	fp32 wz;					// è‡ªè½¬æ–¹å‘
 } chassis_twist_t;
 
-// µ¥¸öµ×ÅÌµç»ú
+// å•ä¸ªåº•ç›˜ç”µæœº
 typedef struct
 {
 	const motor_measure_t	*motor_point;
 	pid_type_def			speed_pid;
-	int16_t					speed_rpm;			// ·´À¡×ªËÙ
-	int16_t					speed_rpm_set;		// Ä¿±ê×ªËÙ
-	int16_t					give_current;		// PID Êä³öµçÁ÷
+	int16_t					speed_rpm;			// åé¦ˆè½¬é€Ÿ
+	int16_t					speed_rpm_set;		// ç›®æ ‡è½¬é€Ÿ
+	int16_t					give_current;		// PID è¾“å‡ºç”µæµ
 } chassis_motor_t;
 
 typedef struct

@@ -58,6 +58,7 @@
 /* 自瞄视觉通信 CAN 协议（与 sp_vision_25 cboard.cpp 一致，底盘 CAN2 同步直收 0x0FF） */
 #define VISION_CAN                  hcan2
 #define CAN_VISION_CMD_ID           0x0FF   // 视觉 NUC -> 下位机: control, shoot, yaw, pitch, horizon_distance
+#define CAN_VISION_FEED_ID          0x101   // 云台 -> 视觉 NUC: bullet_speed, mode, shoot_mode, ft_angle (底盘顺带监听供波形显示)
 #define VISION_OFFLINE_TIMEOUT_MS   200u    // 超过 200ms 未收到 0x0FF 判视觉离线并强制退出接管
 
 typedef struct
@@ -84,6 +85,7 @@ typedef struct
     uint8_t  fric_ready;       // 1: 云台摩擦轮已达速就绪，允许拨弹
     uint8_t  dm_folded;        // 1: 达妙处于折叠或升降途中（非顶位）
     uint8_t  seq;              // 心跳序号
+    fp32     reported_bullet_speed; // 云台经 0x101 上报给视觉的实时弹速 (m/s)
     uint32_t last_imu_rx_ms;   // 最近一次收到 0x301 的时刻 (ms)
     uint32_t last_rc_rx_ms;    // 最近一次收到有效心跳 0x302 的时刻 (ms)
 } gimbal_board_rx_t;

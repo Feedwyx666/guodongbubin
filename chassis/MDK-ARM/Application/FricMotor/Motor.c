@@ -1,4 +1,5 @@
 #include "Motor.h"
+#include "INS_task.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "cmsis_os.h"
@@ -87,11 +88,12 @@ static void chassis_headless_set_control(const int16_t *rc_ch, chassis_twist_t *
  * - 左拨杆 s[1]：上=无头+小陀螺，中=无头(关小陀螺)，下=底盘跟随(关小陀螺) */
 static void chassis_set_mode(chassis_para_t *chassis_set_mode_point, const RC_ctrl_t *rc)
 {
-    /* 最高优先级安全仲裁：底盘本地遥控失联、数据异常或右拨杆下档急停 -> 强制断电 */
+    /* 最高优先级安全仲裁：底盘本地遥控失联、数据异常、右拨杆急停 或 IMU 零漂校准未完成 -> 强制断电锁定 */
     if (rc == NULL
         || rc_is_lost()
         || RC_data_is_error()
-        || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN)
+        || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN
+        || !get_INS_cali_done())
     {
         chassis_set_mode_point->chassis_mode = CHASSIS_NO_MOVE;
         chassis_set_mode_point->chassis_spin = SPIN_OFF;
@@ -176,12 +178,12 @@ static void chassis_set_speed(chassis_para_t *c, const RC_ctrl_t *rc)
 
         case CHASSIS_RECENTER:
         {
-            /* 6020 在线校验：防止 6020 CAN 掉线 (ecd=0) 时车头对着假零点疯转 */
-            if (!yaw_6020_online)
+            /* 6020 在线且 Yaw 闭环已使能校验：防止 6020 掉线或未使能（云台随底盘摩擦同转）时底盘跟随无限疯转像小陀螺 */
+            if (!yaw_6020_online || !gimbal_is_active())
             {
                 PID_clear(&c->follow_pid);
                 c->chassis_speed_cmd.vx = (fp32)ch3;
-                c->chassis_speed_cmd.vy = 0.0f;
+                c->chassis_speed_cmd.vy = -(fp32)ch2;
                 c->chassis_speed_cmd.wz = 0.0f;
                 break;
             }

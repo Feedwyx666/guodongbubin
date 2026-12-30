@@ -46,7 +46,7 @@
 #define KEY_PRESS_WITH_CTRL 1
 #define KEY_PRESS_WITH_SHIFT 2
 
-#define RC_MIN_LIMIT 8	//遥控器摇杆最小幅度
+#define RC_MIN_LIMIT 5	//遥控器摇杆最小幅度
 
 #define SBUS_RX_BUF_NUM 42u
 

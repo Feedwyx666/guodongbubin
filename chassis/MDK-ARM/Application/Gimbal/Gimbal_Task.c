@@ -11,6 +11,7 @@
 #include <math.h>
 
 gimbal_para_t gimbal_para;
+static volatile uint8_t s_gimbal_active = 0u;
 
 static void gimbal_init(gimbal_para_t *gimbal_init_point);
 fp32 gimbal_rc_to_omega(int16_t rc_raw, fp32 *last_omega);
@@ -72,11 +73,13 @@ void Gimbal_Task(void const * argument)
             || !up_snap.imu_ready
             || !get_INS_cali_done())
         {
+            s_gimbal_active = 0u;
             gimbal_disable(&gimbal_para);
             CAN_cmd_gimbal(0, 0);
         }
         else
         {
+            s_gimbal_active = 1u;
             gimbal_set_control(&gimbal_para, rc);
             gimbal_control_loop(&gimbal_para, &up_snap);
 
@@ -203,8 +206,43 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const RC
 
         if (want_aimbot)
         {
-            /* 视觉自瞄接管：直接跟踪上位机下发的世界系绝对目标 Yaw 角 */
-            gimbal_set_control_point->yaw_angle_set  = rad_format(VISION_YAW_SIGN * vc_snap.yaw);
+            /* 视觉自瞄接管：跟踪上位机世界系绝对目标 Yaw 角，并按新帧到达间隔估算目标角速度前馈 */
+            fp32 target_yaw = rad_format(VISION_YAW_SIGN * vc_snap.yaw);
+            if (!gimbal_set_control_point->aimbot_active)
+            {
+                gimbal_set_control_point->last_vision_yaw   = target_yaw;
+                gimbal_set_control_point->last_vision_rx_ms = vc_snap.last_rx_ms;
+                gimbal_set_control_point->vision_yaw_vel_ff = 0.0f;
+            }
+            else if (vc_snap.last_rx_ms != gimbal_set_control_point->last_vision_rx_ms)
+            {
+                uint32_t dt_ms = vc_snap.last_rx_ms - gimbal_set_control_point->last_vision_rx_ms;
+                if (dt_ms >= 2u && dt_ms <= 100u)
+                {
+                    fp32 delta_yaw = rad_format(target_yaw - gimbal_set_control_point->last_vision_yaw);
+                    /* 小陀螺切装甲板时的单帧大跳变 (>2°) 不参与速度微分，防止把速度前馈反向打毒 */
+                    if (fabsf(delta_yaw) <= GIMBAL_YAW_AIMBOT_JUMP_THRES)
+                    {
+                        fp32 raw_vel = delta_yaw / ((fp32)dt_ms * 0.001f);
+                        if (raw_vel >  6.0f) raw_vel =  6.0f;
+                        if (raw_vel < -6.0f) raw_vel = -6.0f;
+                        gimbal_set_control_point->vision_yaw_vel_ff +=
+                            GIMBAL_YAW_AIMBOT_VEL_LPF_ALPHA * (raw_vel - gimbal_set_control_point->vision_yaw_vel_ff);
+                    }
+                }
+                else
+                {
+                    gimbal_set_control_point->vision_yaw_vel_ff = 0.0f;
+                }
+                gimbal_set_control_point->last_vision_yaw   = target_yaw;
+                gimbal_set_control_point->last_vision_rx_ms = vc_snap.last_rx_ms;
+            }
+            else if ((HAL_GetTick() - gimbal_set_control_point->last_vision_rx_ms) > 35u)
+            {
+                gimbal_set_control_point->vision_yaw_vel_ff *= 0.92f;
+            }
+
+            gimbal_set_control_point->yaw_angle_set  = target_yaw;
             gimbal_set_control_point->yaw_omega_cmd  = 0.0f;
             gimbal_set_control_point->yaw_omega_filt = 0.0f;
             gimbal_set_control_point->aimbot_active  = 1u;
@@ -214,9 +252,10 @@ static void gimbal_set_control(gimbal_para_t *gimbal_set_control_point, const RC
             /* 退出自瞄或丢目标的瞬间：将目标角重锁为当前实测角，防止云台回弹甩回自瞄前的旧角度 */
             if (gimbal_set_control_point->aimbot_active)
             {
-                gimbal_set_control_point->yaw_angle_set  = gimbal_set_control_point->yaw_angle_ins;
-                gimbal_set_control_point->yaw_omega_filt = 0.0f;
-                gimbal_set_control_point->aimbot_active  = 0u;
+                gimbal_set_control_point->yaw_angle_set     = gimbal_set_control_point->yaw_angle_ins;
+                gimbal_set_control_point->yaw_omega_filt    = 0.0f;
+                gimbal_set_control_point->vision_yaw_vel_ff = 0.0f;
+                gimbal_set_control_point->aimbot_active     = 0u;
             }
 
             fp32 omega_cmd = gimbal_rc_to_omega(-rc->rc.ch[GIMBAL_YAW_CHANNEL], &gimbal_set_control_point->yaw_omega_filt);
@@ -251,6 +290,13 @@ static void gimbal_control_loop(gimbal_para_t *g, const gimbal_board_rx_t *up)
     else if (err < -GIMBAL_YAW_POS_DEADZONE) err += GIMBAL_YAW_POS_DEADZONE;
     else                                     err = 0.0f;
 
+    /* 按当前是否自瞄选择对应 PID 参数（手动与自瞄完全独立，互不影响手感） */
+    fp32 pos_kp    = g->aimbot_active ? GIMBAL_YAW_AIMBOT_POS_KP    : GIMBAL_YAW_POSITION_KP;
+    fp32 pos_ki    = g->aimbot_active ? GIMBAL_YAW_AIMBOT_POS_KI    : GIMBAL_YAW_POSITION_KI;
+    fp32 pos_kd    = g->aimbot_active ? GIMBAL_YAW_AIMBOT_POS_KD    : GIMBAL_YAW_POSITION_KD;
+    fp32 fric_gain = g->aimbot_active ? GIMBAL_YAW_AIMBOT_FRIC_GAIN : GIMBAL_YAW_POS_FRIC_GAIN;
+    g->gimbal_motor[0].speed_pid.Kp = g->aimbot_active ? GIMBAL_YAW_AIMBOT_SPEED_KP : GIMBAL_YAW_SPEED_KP;
+
     /* 2. 细调区抗饱和积分 + 推杆/大误差平滑泄放（既彻底消除 ~3° 静摩擦死区静差，又保证急转松手零超调） */
     if (g->yaw_omega_cmd != 0.0f || fabsf(err) >= GIMBAL_YAW_POS_ISEP_ERR)
     {
@@ -266,7 +312,7 @@ static void gimbal_control_loop(gimbal_para_t *g, const gimbal_board_rx_t *up)
         if (!((g->yaw_cur_filt >= (GIMBAL_YAW_SPEED_MAX_OUT - 100.0f) && err > 0.0f) ||
               (g->yaw_cur_filt <= -(GIMBAL_YAW_SPEED_MAX_OUT - 100.0f) && err < 0.0f)))
         {
-            g->gimbal_yaw_position_pid.Iout += GIMBAL_YAW_POSITION_KI * err;
+            g->gimbal_yaw_position_pid.Iout += pos_ki * err;
             if (g->gimbal_yaw_position_pid.Iout > GIMBAL_YAW_POSITION_MAX_IOUT)
                 g->gimbal_yaw_position_pid.Iout = GIMBAL_YAW_POSITION_MAX_IOUT;
             else if (g->gimbal_yaw_position_pid.Iout < -GIMBAL_YAW_POSITION_MAX_IOUT)
@@ -275,15 +321,18 @@ static void gimbal_control_loop(gimbal_para_t *g, const gimbal_board_rx_t *up)
     }
 
     /* 位置环输出 = P + 细调I - 直接陀螺仪速率阻尼（无目标阶跃冲击、无跨 ±PI 跳变毛刺） */
-    fp32 pos_p_i = GIMBAL_YAW_POSITION_KP * err + g->gimbal_yaw_position_pid.Iout;
-    fp32 pos_d   = (g->yaw_omega_cmd == 0.0f) ? (-GIMBAL_YAW_POSITION_KD * g->yaw_world_gyro_rads) : 0.0f;
+    fp32 pos_p_i = pos_kp * err + g->gimbal_yaw_position_pid.Iout;
+    fp32 pos_d   = (g->yaw_omega_cmd == 0.0f) ? (-pos_kd * g->yaw_world_gyro_rads) : 0.0f;
     fp32 pos_out = pos_p_i + pos_d;
     if (pos_out >  GIMBAL_YAW_POSITION_MAX_OUT) pos_out =  GIMBAL_YAW_POSITION_MAX_OUT;
     if (pos_out < -GIMBAL_YAW_POSITION_MAX_OUT) pos_out = -GIMBAL_YAW_POSITION_MAX_OUT;
     g->yaw_pos_out = pos_out;
 
-    /* 3. 世界系速度内环（统一在世界逆时针正坐标系下运算，达妙折叠态自动缩放反馈刚度适配大惯量） */
-    fp32 rc_ff_rpm = GIMBAL_YAW_RC_FF_GAIN * g->yaw_omega_cmd * RADS_TO_RPM;
+    /* 3. 世界系速度内环（手动叠加摇杆速度前馈，自瞄叠加视觉目标角速度前馈） */
+    fp32 ff_rads = g->aimbot_active
+                   ? (GIMBAL_YAW_AIMBOT_VEL_FF_GAIN * g->vision_yaw_vel_ff)
+                   : (GIMBAL_YAW_RC_FF_GAIN * g->yaw_omega_cmd);
+    fp32 rc_ff_rpm = ff_rads * RADS_TO_RPM;
     g->gimbal_motor[GIMBAL_YAW_MOTOR].speed_set = pos_out + rc_ff_rpm;
 
     fp32 gimbal_gyro_rpm = g->yaw_world_gyro_rads * RADS_TO_RPM;
@@ -317,9 +366,8 @@ static void gimbal_control_loop(gimbal_para_t *g, const gimbal_board_rx_t *up)
     else if (g->chassis_gyro_z_filt < -GIMBAL_YAW_GYRO_DEADZONE)
         gyro_ff = g->chassis_gyro_z_filt + GIMBAL_YAW_GYRO_DEADZONE;
 
-    fp32 rel_ff_rpm = (GIMBAL_YAW_RC_FF_GAIN * g->yaw_omega_cmd
-                     - GIMBAL_YAW_GYRO_FF_GAIN * gyro_ff) * RADS_TO_RPM
-                    + GIMBAL_YAW_POS_FRIC_GAIN * pos_p_i;
+    fp32 rel_ff_rpm = (ff_rads - GIMBAL_YAW_GYRO_FF_GAIN * gyro_ff) * RADS_TO_RPM
+                    + fric_gain * pos_p_i;
 
     fp32 fric_ff = 0.0f;
     if (rel_ff_rpm > GIMBAL_YAW_FRIC_FF_RAMP_RPM)        fric_ff =  GIMBAL_YAW_FRIC_FF_CUR;
@@ -364,6 +412,9 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
     gimbal_disable_point->yaw_angle_set = gimbal_disable_point->yaw_angle_ins;
     gimbal_disable_point->last_mode = CHASSIS_NO_MOVE;
     gimbal_disable_point->aimbot_active = 0u;
+    gimbal_disable_point->last_vision_rx_ms = 0u;
+    gimbal_disable_point->last_vision_yaw = 0.0f;
+    gimbal_disable_point->vision_yaw_vel_ff = 0.0f;
     gimbal_disable_point->yaw_rpm_filt = 0.0f;
     gimbal_disable_point->chassis_gyro_z_filt = 0.0f;
     gimbal_disable_point->yaw_cur_filt = 0.0f;
@@ -380,4 +431,9 @@ static void gimbal_disable(gimbal_para_t *gimbal_disable_point)
 const fp32 *get_gimbal_yaw_relative_angle_point(void)
 {
     return &gimbal_para.yaw_relatively_angle;
+}
+
+uint8_t gimbal_is_active(void)
+{
+    return s_gimbal_active;
 }

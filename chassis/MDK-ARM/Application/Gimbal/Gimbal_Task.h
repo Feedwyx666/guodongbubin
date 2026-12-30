@@ -23,26 +23,22 @@
 #define GIMBAL_YAW_SPEED_MAX_OUT		16000.0f  // GM6020 电流模式满量程 16384
 #define GIMBAL_YAW_SPEED_MAX_IOUT		2500.0f
 
-// pitch 速度环
-#define GIMBAL_PITCH_SPEED_KP			100.0f
-#define GIMBAL_PITCH_SPEED_KI			0.0f
-#define GIMBAL_PITCH_SPEED_KD			2.0f
-#define GIMBAL_PITCH_SPEED_MAX_OUT		18000.0f
-#define GIMBAL_PITCH_SPEED_MAX_IOUT		5000.0f
-
-// yaw 位置环：
+// yaw 位置环（手动模式）：
 #define GIMBAL_YAW_POSITION_KP			150.0f // 适配云台 IMU 闭环，响应迅速无超调
 #define GIMBAL_YAW_POSITION_KI			0.12f  // 仅在松手且误差 <4.6° 细调区内启用，消除 ~3° 静摩擦死区静差
 #define GIMBAL_YAW_POSITION_KD			0.5f   // 直接乘云台世界系角速度 (rpm / (rad/s)) 提供无阶跃冲击速率阻尼
 #define GIMBAL_YAW_POSITION_MAX_OUT		300.0f
 #define GIMBAL_YAW_POSITION_MAX_IOUT	15.0f  // 细调区最大积分补偿转速 (±15 rpm -> ±4800 电流，足以破除静摩擦且不超调)
 
-// pitch 位置环
-#define GIMBAL_PITCH_POSITION_KP		0.15f
-#define GIMBAL_PITCH_POSITION_KI		0.0f
-#define GIMBAL_PITCH_POSITION_KD		0.05f
-#define GIMBAL_PITCH_POSITION_MAX_OUT	30.0f
-#define GIMBAL_PITCH_POSITION_MAX_IOUT	5000.0f
+// yaw 自瞄专用 PID 与速度前馈（仅 aimbot_active == 1 时生效，不影响手动手感）
+#define GIMBAL_YAW_AIMBOT_POS_KP		340.0f // 自瞄位置环 Kp（大幅压低匀速追靶滞后与切板响应时间）
+#define GIMBAL_YAW_AIMBOT_POS_KI		0.35f  // 自瞄细调积分 Ki（更快消除静摩擦静差）
+#define GIMBAL_YAW_AIMBOT_POS_KD		0.35f  // 自瞄世界系角速度阻尼 Kd（避免匀速追靶时过度反向拖拽）
+#define GIMBAL_YAW_AIMBOT_SPEED_KP		320.0f // 自瞄速度内环 Kp（默认同手动 320，可独立微调）
+#define GIMBAL_YAW_AIMBOT_FRIC_GAIN		0.60f  // 自瞄小角度破静摩擦前馈系数
+#define GIMBAL_YAW_AIMBOT_VEL_FF_GAIN	1.00f  // 视觉目标角速度前馈系数（1.0=满前馈，消除匀速扫靶稳态落后）
+#define GIMBAL_YAW_AIMBOT_VEL_LPF_ALPHA	0.25f  // 视觉目标角速度一阶低通系数
+#define GIMBAL_YAW_AIMBOT_JUMP_THRES	0.035f // 单帧角度跳变阈值 (~2°)：超过此值判为小陀螺切装甲板，不污染速度前馈
 
 #define GIMBAL_YAW_MOTOR			0
 
@@ -57,7 +53,7 @@
  *----------------------------------------------------------------------------*/
 #define RC_DEADZONE                 5.0f                    // 右摇杆死区 (原始值)
 #define RC_MAX_VALUE                660.0f                  // DJI 遥控器单轴量程
-#define YAW_EXPO_ALPHA              0.6f                    // 立方曲线权重 [0~1]，越大微调越细腻
+#define YAW_EXPO_ALPHA              0.75f                    // 立方曲线权重 [0~1]，越大微调越细腻
 #define YAW_MAX_OMEGA               10.0f                   // 满杆最大角速度 (rad/s)
 #define YAW_LPF_DT                  0.001f                  // 任务周期 (s)，1ms = 0.001f
 #define YAW_LPF_TAU                 0.015f                  // 摇杆一阶低通时间常数 (s)
@@ -141,6 +137,9 @@ typedef struct
 
 	uint8_t					last_mode;					// 上一次底盘模式；仅从 CHASSIS_NO_MOVE 唤醒时重锁目标角
 	uint8_t					aimbot_active;				// 1: 当前正由视觉自瞄接管 Yaw 目标角
+	uint32_t				last_vision_rx_ms;			// 上一帧视觉 0x0FF 时间戳（用于计算目标角速度前馈）
+	fp32					last_vision_yaw;			// 上一帧视觉目标 Yaw 角 (rad)
+	fp32					vision_yaw_vel_ff;			// 低通平滑后的视觉目标角速度前馈 (rad/s)
 
 	fp32 yaw_omega_filt;         // 保存摇杆低通滤波状态
 	fp32 yaw_omega_cmd;          // 平滑后摇杆角速度指令 (rad/s)
@@ -160,7 +159,6 @@ typedef struct
 
 
 const fp32 *get_gimbal_yaw_relative_angle_point(void);
-
-
+uint8_t gimbal_is_active(void);
 
 #endif

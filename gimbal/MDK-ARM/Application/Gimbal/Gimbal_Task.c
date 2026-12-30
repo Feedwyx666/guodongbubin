@@ -48,13 +48,13 @@ void Gimbal_Task(void const * argument)
 
         CAN_send_gimbal_rc_state(0, 0, 0, flags, tx_seq++);
 
-        /* 40Hz 上报弹速与自瞄开关状态 (0x101) 给视觉上位机 sp_vision_25：底盘转发的右拨杆上档 (s0==RC_SW_UP) 为 auto_aim */
+        /* 40Hz 上报设定弹速与自瞄开关状态 (0x101) 给视觉上位机 sp_vision_25，保持弹速稳定不随摩擦轮加减速波动 */
         vision_fb_div++;
         if (vision_fb_div >= 5u)
         {
             vision_fb_div = 0u;
             uint8_t aimbot_mode = (!safe_stop && down_snap.s0 == RC_SW_UP) ? 1u : 0u;
-            CAN_cmd_vision_feedback(VISION_DEFAULT_BULLET_SPEED, aimbot_mode, 2u, 0.0f);
+            CAN_cmd_vision_feedback(FRIC_TARGET_SPEED_MPS, aimbot_mode, 2u, 0.0f);
         }
 
         osDelayUntil(&prev_wake_tick, 5u);

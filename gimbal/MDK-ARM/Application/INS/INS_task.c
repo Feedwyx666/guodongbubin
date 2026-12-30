@@ -116,9 +116,14 @@ void INS_task(void const * argument)
     {
         osDelay(100);
     }
-    while(ist8310_init())
+    /* IST8310 磁力计当前未参与姿态解算，限制重试次数防止 I2C 异常永久卡死云台 INS_task 与 0x301 发送 */
+    for (uint8_t mag_retry = 0u; mag_retry < 5u; mag_retry++)
     {
-        osDelay(100);
+        if (ist8310_init() == 0)
+        {
+            break;
+        }
+        osDelay(20);
     }
 
     /* 启动 BMI088 加热电阻 PWM 通道 (TIM10_CH1) */
@@ -149,6 +154,7 @@ void INS_task(void const * argument)
     uint16_t cali_total_ticks = 0;
     uint16_t fallback_cnt = 0;
     fp32 cali_ref[3] = {0.0f, 0.0f, 0.0f};
+    fp32 cali_accel_ref[3] = {0.0f, 0.0f, 0.0f};
     fp32 cali_sum[3] = {0.0f, 0.0f, 0.0f};
     fp32 fallback_sum[3] = {0.0f, 0.0f, 0.0f};
     ins_gyro_cali_done = 0;
@@ -197,6 +203,12 @@ void INS_task(void const * argument)
         if (!ins_gyro_cali_done)
         {
             cali_total_ticks++;
+            if (cali_total_ticks <= INS_CALI_START_DELAY_TICKS)
+            {
+                /* 等待开机“开始校准”提示音播放完毕且 PCB 震动消退后再开始采样 */
+            }
+            else
+            {
             uint8_t abs_quiet = (fabsf(INS_gyro[0]) < INS_CALI_GYRO_ABS_MAX &&
                                  fabsf(INS_gyro[1]) < INS_CALI_GYRO_ABS_MAX &&
                                  fabsf(INS_gyro[2]) < INS_CALI_GYRO_ABS_MAX) ? 1u : 0u;
@@ -215,6 +227,9 @@ void INS_task(void const * argument)
                     cali_ref[0] = INS_gyro[0];
                     cali_ref[1] = INS_gyro[1];
                     cali_ref[2] = INS_gyro[2];
+                    cali_accel_ref[0] = accel_fliter_3[0];
+                    cali_accel_ref[1] = accel_fliter_3[1];
+                    cali_accel_ref[2] = accel_fliter_3[2];
                     cali_sum[0] = INS_gyro[0];
                     cali_sum[1] = INS_gyro[1];
                     cali_sum[2] = INS_gyro[2];
@@ -224,7 +239,10 @@ void INS_task(void const * argument)
             else if (abs_quiet &&
                      fabsf(INS_gyro[0] - cali_ref[0]) < INS_CALI_MOTION_DELTA_RADS &&
                      fabsf(INS_gyro[1] - cali_ref[1]) < INS_CALI_MOTION_DELTA_RADS &&
-                     fabsf(INS_gyro[2] - cali_ref[2]) < INS_CALI_MOTION_DELTA_RADS)
+                     fabsf(INS_gyro[2] - cali_ref[2]) < INS_CALI_MOTION_DELTA_RADS &&
+                     fabsf(accel_fliter_3[0] - cali_accel_ref[0]) < INS_CALI_ACCEL_DELTA_MAX &&
+                     fabsf(accel_fliter_3[1] - cali_accel_ref[1]) < INS_CALI_ACCEL_DELTA_MAX &&
+                     fabsf(accel_fliter_3[2] - cali_accel_ref[2]) < INS_CALI_ACCEL_DELTA_MAX)
             {
                 cali_sum[0] += INS_gyro[0];
                 cali_sum[1] += INS_gyro[1];
@@ -248,7 +266,7 @@ void INS_task(void const * argument)
                 AHRS_init(INS_quat, accel_fliter_3, INS_mag);
                 ins_gyro_cali_done = 1u;
             }
-            else if (cali_total_ticks >= INS_CALI_MAX_WAIT_TICKS)
+            else if (cali_total_ticks >= (INS_CALI_START_DELAY_TICKS + INS_CALI_MAX_WAIT_TICKS))
             {
                 /* 超时兜底：若有安静样本则取安静样本均值，防止持续微振下永久无法解锁 */
                 if (fallback_cnt >= 200u)
@@ -261,6 +279,7 @@ void INS_task(void const * argument)
                 }
                 AHRS_init(INS_quat, accel_fliter_3, INS_mag);
                 ins_gyro_cali_done = 1u;
+            }
             }
         }
 

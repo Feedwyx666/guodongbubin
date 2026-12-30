@@ -164,6 +164,9 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *hcan)
                     vision_cmd.horizon_distance = (fp32)(int16_t)((uint16_t)rx_data[6] << 8 | rx_data[7]) * 1e-4f;
                     vision_cmd.last_rx_ms       = HAL_GetTick();
                     break;
+                case CAN_VISION_FEED_ID:
+                    gimbal_board_rx.reported_bullet_speed = (fp32)(int16_t)((uint16_t)rx_data[0] << 8 | rx_data[1]) * 1e-2f;
+                    break;
                 default:
                     break;
             }

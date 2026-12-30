@@ -8,45 +8,12 @@
 #include "remote_control.h"
 #include <stdbool.h>
 
+/* äº‘å°æ¿ Gimbal_Task ä»…è´Ÿè´£ 200Hz çŠ¶æ€è½¬å‘ (0x302) ä¸ 40Hz è§†è§‰åé¦ˆ (0x101)ï¼›
+ * Yaw 6020 PID å‚æ•°åœ¨åº•ç›˜æ¿ chassis/.../Gimbal_Task.hï¼ŒPitch å‚æ•°åœ¨äº‘å°æ¿ dm_task.h */
 
-/*------------------------------------------------------------------------------
- * PID ²ÎÊı
- 
- ËÙ¶È»· Kp Ì«´ó ¡ú ¸ßÆµÕğ¶¯·¢Éù£¨ÈâÑÛ¼¸ºõ¿´²»³ö°Ú¶¯£¬µ«ÎËÎË¾ŞÏì¡¢ÊÖÃş·¢Âé£©£»
-Î»ÖÃ»· Kp Ì«´ó ¡ú µÍÆµ×óÓÒÒ¡°Ú£¨ÈâÑÛÃ÷ÏÔ¿´µ½ÔÆÌ¨Í£ÏÂÊ±¹ı³å¡¢×óÓÒ»Î¼¸ÏÂ£©¡£
-
- *----------------------------------------------------------------------------*/
-// yaw ËÙ¶È»·
-#define GIMBAL_YAW_SPEED_KP				25.0f //230
-#define GIMBAL_YAW_SPEED_KI				0.0f
-#define GIMBAL_YAW_SPEED_KD				0.0f			//kd2.5
-#define GIMBAL_YAW_SPEED_MAX_OUT		12000.0f  //16384
-#define GIMBAL_YAW_SPEED_MAX_IOUT		5000.0f
-
-// pitch ËÙ¶È»·
-#define GIMBAL_PITCH_SPEED_KP			100.0f
-#define GIMBAL_PITCH_SPEED_KI			0.0f
-#define GIMBAL_PITCH_SPEED_KD			2.0f
-#define GIMBAL_PITCH_SPEED_MAX_OUT		18000.0f
-#define GIMBAL_PITCH_SPEED_MAX_IOUT		5000.0f
-
-// yaw Î»ÖÃ»·£º
-#define GIMBAL_YAW_POSITION_KP			40.0f
-#define GIMBAL_YAW_POSITION_KI			0.0f
-#define GIMBAL_YAW_POSITION_KD			0.0f
-#define GIMBAL_YAW_POSITION_MAX_OUT		300.0f
-#define GIMBAL_YAW_POSITION_MAX_IOUT	15.0f
-
-// pitch Î»ÖÃ»·
-#define GIMBAL_PITCH_POSITION_KP		0.15f
-#define GIMBAL_PITCH_POSITION_KI		0.0f
-#define GIMBAL_PITCH_POSITION_KD		0.05f
-#define GIMBAL_PITCH_POSITION_MAX_OUT	30.0f
-#define GIMBAL_PITCH_POSITION_MAX_IOUT	5000.0f
-
-#define GIMBAL_YAW_MOTOR			0
-
+#ifndef PI
 #define PI 3.14159265f
+#endif
 
 
 
@@ -54,39 +21,39 @@ typedef struct
 {
 	const motor_measure_t	*gimbal_motor_point;
 	pid_type_def			speed_pid;
-	int16_t					speed_rpm;			// ·´À¡×ªËÙ
-	fp32					speed_set;			// Î»ÖÃ»·Êä³ö£¬×÷ÎªËÙ¶È»·Ä¿±ê
-	int16_t					give_current;		// PID Êä³öµçÁ÷
+	int16_t					speed_rpm;			// åé¦ˆè½¬é€Ÿ
+	fp32					speed_set;			// ä½ç½®ç¯è¾“å‡ºï¼Œä½œä¸ºé€Ÿåº¦ç¯ç›®æ ‡
+	int16_t					give_current;		// PID è¾“å‡ºç”µæµ
 } gimbal_motor_t;
 
-// ÔÆÌ¨È«²¿²ÎÊıÓë×´Ì¬
+// äº‘å°å…¨éƒ¨å‚æ•°ä¸çŠ¶æ€
 typedef struct
 {
 	const RC_ctrl_t			*gimbal_remote_point;
-	const fp32				*gimbal_ins_angle_point;	// IMU Å·À­½Ç£¬[0] = yaw
-	const fp32				*gimbal_ins_gyro_point;	// IMU Å·À­½Ç£¬[0] = yaw
+	const fp32				*gimbal_ins_angle_point;	// IMU æ¬§æ‹‰è§’ï¼Œ[0] = yaw
+	const fp32				*gimbal_ins_gyro_point;	// IMU æ¬§æ‹‰è§’ï¼Œ[0] = yaw
 
-	gimbal_motor_t			gimbal_motor[2];			// [0] yaw£¬[1] pitch
+	gimbal_motor_t			gimbal_motor[2];			// [0] yawï¼Œ[1] pitch
 	pid_type_def			gimbal_yaw_position_pid;
 	pid_type_def			gimbal_pitch_position_pid;
 
-	// yaw ¶àÈ¦ÀÛ¼Æ
+	// yaw å¤šåœˆç´¯è®¡
 	uint16_t				now_yaw_ecd;
 	uint16_t				last_yaw_ecd;
-	int32_t					now_yaw_absolutely_ecd;		// Á¬Ğø¶àÈ¦±àÂëÆ÷Öµ£¨´ø·ûºÅ£©
-	fp32					yaw_relatively_angle;		// Ïà¶Ô½Ç¶È£¨»¡¶È£©£¬0 = ÕıÇ°·½
+	int32_t					now_yaw_absolutely_ecd;		// è¿ç»­å¤šåœˆç¼–ç å™¨å€¼ï¼ˆå¸¦ç¬¦å·ï¼‰
+	fp32					yaw_relatively_angle;		// ç›¸å¯¹è§’åº¦ï¼ˆå¼§åº¦ï¼‰ï¼Œ0 = æ­£å‰æ–¹
 
-	// yaw Î»ÖÃ»·Éè¶¨Á¿£¨ÊÀ½çÏµ£¬»¡¶È£©
+	// yaw ä½ç½®ç¯è®¾å®šé‡ï¼ˆä¸–ç•Œç³»ï¼Œå¼§åº¦ï¼‰
 	fp32					yaw_angle_set;
-	fp32					yaw_angle_ins;				// IMU µ±Ç° yaw£¬·¶Î§ [-PI, PI]
+	fp32					yaw_angle_ins;				// IMU å½“å‰ yawï¼ŒèŒƒå›´ [-PI, PI]
 
-	// pitch Î»ÖÃ»·Éè¶¨Á¿£¨±àÂëÆ÷¼ÆÊı£©
+	// pitch ä½ç½®ç¯è®¾å®šé‡ï¼ˆç¼–ç å™¨è®¡æ•°ï¼‰
 	fp32					pitch_ecd_set;
 	uint16_t				pitch_ecd_now;
 
-	uint8_t					last_mode;					// ÉÏÒ»´ÎµÄÄ£Ê½£»³õÖµ/ÏÂµçºóÖÃÎª CHASSIS_NO_MOVE£¬
-														// ±íÊ¾"ÏÂ´Î½øÈëÎŞÍ·/ÆÕÍ¨Ä£Ê½ĞèÒªÖØĞÂËø¶¨ yaw Éè¶¨Öµ"
-	fp32 yaw_omega_filt;   // ±£´æÒ¡¸ËµÍÍ¨ÂË²¨×´Ì¬
+	uint8_t					last_mode;					// ä¸Šä¸€æ¬¡çš„æ¨¡å¼ï¼›åˆå€¼/ä¸‹ç”µåç½®ä¸º CHASSIS_NO_MOVEï¼Œ
+														// è¡¨ç¤º"ä¸‹æ¬¡è¿›å…¥æ— å¤´/æ™®é€šæ¨¡å¼éœ€è¦é‡æ–°é”å®š yaw è®¾å®šå€¼"
+	fp32 yaw_omega_filt;   // ä¿å­˜æ‘‡æ†ä½é€šæ»¤æ³¢çŠ¶æ€
 	fp32 yaw_omega_cmd;
 	fp32 yaw_rpm_filt;
 	

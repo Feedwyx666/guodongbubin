@@ -106,9 +106,14 @@ void INS_task(void const * argument)
     {
         osDelay(100);
     }
-    while(ist8310_init())
+    /* IST8310 磁力计当前未参与姿态解算，限制重试次数防止 I2C 异常永久卡死 INS_task */
+    for (uint8_t mag_retry = 0u; mag_retry < 5u; mag_retry++)
     {
-        osDelay(100);
+        if (ist8310_init() == 0)
+        {
+            break;
+        }
+        osDelay(20);
     }
 
     /* 启动底盘 BMI088 加热电阻 PWM 通道 (TIM10_CH1) */
@@ -187,6 +192,12 @@ void INS_task(void const * argument)
         if (!ins_gyro_cali_done)
         {
             cali_total_ticks++;
+            if (cali_total_ticks <= INS_CALI_START_DELAY_TICKS)
+            {
+                /* 等待开机“开始校准”提示音播放完毕且 PCB 震动消退后再开始采样 */
+            }
+            else
+            {
             uint8_t abs_quiet = (fabsf(INS_gyro[0]) < INS_CALI_GYRO_ABS_MAX &&
                                  fabsf(INS_gyro[1]) < INS_CALI_GYRO_ABS_MAX &&
                                  fabsf(INS_gyro[2]) < INS_CALI_GYRO_ABS_MAX) ? 1u : 0u;
@@ -237,7 +248,7 @@ void INS_task(void const * argument)
                 AHRS_init(INS_quat, accel_fliter_3, INS_mag);
                 ins_gyro_cali_done = 1u;
             }
-            else if (cali_total_ticks >= INS_CALI_MAX_WAIT_TICKS)
+            else if (cali_total_ticks >= (INS_CALI_START_DELAY_TICKS + INS_CALI_MAX_WAIT_TICKS))
             {
                 if (fallback_cnt >= 200u)
                 {
@@ -249,6 +260,7 @@ void INS_task(void const * argument)
                 }
                 AHRS_init(INS_quat, accel_fliter_3, INS_mag);
                 ins_gyro_cali_done = 1u;
+            }
             }
         }
 

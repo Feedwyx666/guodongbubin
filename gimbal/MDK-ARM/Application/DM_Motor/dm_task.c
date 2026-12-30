@@ -106,7 +106,7 @@ static uint8_t dm_check_ch4_toggle(int16_t ch4)
     return triggered;
 }
 
-/* 根据底盘转发 0x303 的右摇杆上下 (ch1) 增量调整 Pitch 偏移角（限幅 ±20°），返回当前 Pitch 速度前馈 */
+/* 根据底盘转发 0x303 的右摇杆上下 (ch1) 增量调整 Pitch 偏移角（独立上下限位），返回当前 Pitch 速度前馈 */
 static fp32 dm_update_pitch_offset(int16_t raw)
 {
     fp32 pitch_vel = 0.0f;
@@ -115,9 +115,9 @@ static fp32 dm_update_pitch_offset(int16_t raw)
     {
         pitch_vel = DM_PITCH_DIR * ((fp32)raw / 660.0f) * DM_PITCH_MAX_VEL;
         dm_pitch_offset = dm_clamp(dm_pitch_offset + pitch_vel * DM_CTRL_DT,
-                                   -DM_PITCH_LIMIT_RAD, DM_PITCH_LIMIT_RAD);
-        if ((dm_pitch_offset >= DM_PITCH_LIMIT_RAD && pitch_vel > 0.0f) ||
-            (dm_pitch_offset <= -DM_PITCH_LIMIT_RAD && pitch_vel < 0.0f))
+                                   DM_PITCH_UP_LIMIT_RAD, DM_PITCH_DOWN_LIMIT_RAD);
+        if ((dm_pitch_offset >= DM_PITCH_DOWN_LIMIT_RAD && pitch_vel > 0.0f) ||
+            (dm_pitch_offset <= DM_PITCH_UP_LIMIT_RAD && pitch_vel < 0.0f))
         {
             pitch_vel = 0.0f;
         }
@@ -169,21 +169,30 @@ static uint8_t dm_guard_active_motors(fp32 *lift_pos_set, fp32 *upper_pos_set, u
         return 1u;
     }
 
-    /* 一旦任一关节异常，立即将轨迹设定点锚定至实测角并退回 SYNC_UPPER，严防恢复瞬间阶跃猛甩 */
+    /* 一旦任一关节异常，立即将轨迹设定点锚定至实测角并发起分频恢复；
+     * 若原本已在 DM_STATE_UP 展开态，将 dm_pitch_offset 重锚定至当前实测相对角，既不突然低头也防长时间掉线重连猛甩 */
     *lift_pos_set   = dm_clamp(dm_motor_4340.para.pos, DM_4340_POS_MIN, DM_4340_POS_MAX);
     *upper_pos_set  = dm_clamp(dm_motor_4310.para.pos, DM_4310_POS_MIN, DM_4310_POS_MAX);
     vel_4340_filt   = dm_motor_4340.para.vel;
-    dm_pitch_offset = 0.0f;
     imu_pitch_corr  = 0.0f;
     *sync_timer_ms  = 0u;
-    dm_lift_state   = DM_STATE_SYNC_UPPER;
+    if (dm_lift_state != DM_STATE_UP)
+    {
+        dm_pitch_offset = 0.0f;
+        dm_lift_state   = DM_STATE_SYNC_UPPER;
+    }
+    else
+    {
+        dm_pitch_offset = dm_clamp(dm_motor_4310.para.pos + dm_motor_4340.para.pos - DM_4310_LEVEL_OFFSET,
+                                   DM_PITCH_UP_LIMIT_RAD, DM_PITCH_DOWN_LIMIT_RAD);
+    }
 
     fp32 tff_4340 = 0.0f, tff_4310 = 0.0f;
     dm_calc_gravity_tff(&tff_4340, &tff_4310);
 
     uint8_t do_cmd = (recover_div == 0u) ? 1u : 0u;
     recover_div++;
-    if (recover_div >= 10u) /* 每 50ms 触发一次清错/重使能/在线探测，防刷爆 CAN2 邮箱 */
+    if (recover_div >= (50u / DM_CTRL_PERIOD_MS)) /* 每 50ms 触发一次清错/重使能/在线探测，防刷爆 CAN2 邮箱 */
     {
         recover_div = 0u;
     }
@@ -235,7 +244,7 @@ static uint8_t dm_guard_active_motors(fp32 *lift_pos_set, fp32 *upper_pos_set, u
 }
 
 /* 下关节斜坡升降 + 上关节同拍反相跟踪并叠加 Pitch 偏移角（含滤波速度前馈、余弦重力补偿与可选闭环积分自稳） */
-static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_cmd, uint8_t allow_imu_stab)
+static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_cmd, uint8_t allow_imu_stab, uint8_t aimbot_active)
 {
     fp32 goal = dm_clamp(lift_goal, DM_4340_POS_MIN, DM_4340_POS_MAX);
     fp32 step = DM_LIFT_VEL * DM_CTRL_DT;
@@ -257,12 +266,14 @@ static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_c
         lift_vel_cmd = 0.0f;
     }
 
+    fp32 imu_gyro_damp = 0.0f;
 #if DM_PITCH_IMU_STAB_ENABLE
     if (allow_imu_stab && get_INS_cali_done())
     {
-        /* 闭环带限幅积分外环：彻底消除原纯比例代数环 1/(1+Kp) 的坡度稳态残差与高增益失稳隐患 */
+        /* 闭环带限幅积分外环 + 陀螺仪角速度阻尼：消除坡度稳态残差并抑制底盘加减速 Pitch 抖动 */
         const fp32 *ins_angle = get_INS_angle_point();
-        fp32 pitch_err = dm_pitch_offset - DM_PITCH_IMU_SIGN * ins_angle[INS_PITCH_ADDRESS_OFFSET];
+        const fp32 *ins_gyro  = get_gyro_data_point();
+        fp32 pitch_err = dm_pitch_offset - DM_PITCH_IMU_SIGN * ins_angle[DM_PITCH_IMU_AXIS];
         fp32 err_eff = 0.0f;
         if (pitch_err > DM_PITCH_IMU_DEADZONE)
         {
@@ -272,8 +283,19 @@ static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_c
         {
             err_eff = pitch_err + DM_PITCH_IMU_DEADZONE;
         }
-        imu_pitch_corr = dm_clamp(imu_pitch_corr + DM_PITCH_IMU_KI * err_eff * DM_CTRL_DT,
-                                  -DM_PITCH_IMU_MAX_CORR, DM_PITCH_IMU_MAX_CORR);
+        /* IMU 纠偏限位与 Pitch 手动上下限位严格同步，确保 dm_pitch_offset + imu_pitch_corr 绝不越界并防积分饱和 */
+        fp32 corr_min = DM_PITCH_UP_LIMIT_RAD - dm_pitch_offset;
+        fp32 corr_max = DM_PITCH_DOWN_LIMIT_RAD - dm_pitch_offset;
+        if (corr_min > corr_max)
+        {
+            corr_min = 0.0f;
+            corr_max = 0.0f;
+        }
+        fp32 imu_ki      = aimbot_active ? DM_PITCH_AIMBOT_IMU_KI  : DM_PITCH_IMU_KI;
+        fp32 imu_gyro_kd = aimbot_active ? DM_PITCH_AIMBOT_GYRO_KD : DM_PITCH_IMU_GYRO_KD;
+        imu_pitch_corr = dm_clamp(imu_pitch_corr + imu_ki * err_eff * DM_CTRL_DT,
+                                  corr_min, corr_max);
+        imu_gyro_damp = -imu_gyro_kd * (DM_PITCH_IMU_SIGN * ins_gyro[DM_PITCH_IMU_GYRO_AXIS]);
     }
     else
     {
@@ -290,12 +312,14 @@ static void dm_sync_move_to(fp32 lift_goal, fp32 *lift_pos_set, fp32 pitch_vel_c
     fp32 tff_4340 = 0.0f, tff_4310 = 0.0f;
     dm_calc_gravity_tff(&tff_4340, &tff_4310);
 
-    fp32 upper_pos_cmd = dm_clamp(-dm_motor_4340.para.pos + dm_pitch_offset + imu_pitch_corr,
+    fp32 upper_pos_cmd = dm_clamp(-dm_motor_4340.para.pos + DM_4310_LEVEL_OFFSET + dm_pitch_offset + imu_pitch_corr,
                                   DM_4310_POS_MIN, DM_4310_POS_MAX);
-    fp32 upper_vel_cmd = -vel_4340_filt + pitch_vel_cmd;
+    fp32 upper_vel_cmd = -vel_4340_filt + pitch_vel_cmd + imu_gyro_damp;
 
+    fp32 kp_4310 = aimbot_active ? DM_4310_AIMBOT_KP : DM_4310_KP;
+    fp32 kd_4310 = aimbot_active ? DM_4310_AIMBOT_KD : DM_4310_KD;
     mit_ctrl_motor(&hcan2, &dm_motor_4340, *lift_pos_set, lift_vel_cmd,  DM_4340_KP, DM_4340_KD, tff_4340);
-    mit_ctrl_motor(&hcan2, &dm_motor_4310, upper_pos_cmd, upper_vel_cmd, DM_4310_KP, DM_4310_KD, tff_4310);
+    mit_ctrl_motor(&hcan2, &dm_motor_4310, upper_pos_cmd, upper_vel_cmd, kp_4310,    kd_4310,    tff_4310);
 }
 
 void DM_Motor_Task(void const * argument)
@@ -303,7 +327,9 @@ void DM_Motor_Task(void const * argument)
     fp32 lift_pos_set  = 0.0f;
     fp32 upper_pos_set = 0.0f;
     uint32_t sync_timer_ms = 0u;
-    uint32_t damp_timer_ms = 0u;
+    uint8_t up_init_ramp = 0u;
+    uint8_t up_arrived = 0u;
+    uint8_t down_arrived = 0u;
 
     (void)argument;
 
@@ -315,14 +341,12 @@ void DM_Motor_Task(void const * argument)
     dm_motor_4340.ctrl.mode = 0;    // 0: MIT 模式
     dm4310_init_limit(&dm_motor_4340, DM_4340_P_MAX, DM_4340_V_MAX, DM_4340_T_MAX, DM_4340_KP_MAX, DM_4340_KD_MAX);
 
-    osDelay(500);
     pm_GimbalRCPoint = get_remote_control_point();
 
-    /* 上电先发失能帧获取初始绝对位置反馈，避免首帧猛甩 */
+    /* 上电立即进入失能态并探测双电机初始绝对位置（依赖 IMU 校准完成 + 双电机在线才解锁，无需死等 500ms） */
     dm4310_disable(&hcan2, &dm_motor_4310);
     dm4310_disable(&hcan2, &dm_motor_4340);
     dm_lift_state = DM_STATE_DISABLED;
-    osDelay(20);
 
     uint32_t prev_wake_tick = osKernelSysTick();
 
@@ -332,13 +356,12 @@ void DM_Motor_Task(void const * argument)
         get_chassis_board_rx_snapshot(&down_snap);
         uint8_t safe_stop = dm_is_safe_stop(&down_snap);
 
-        /* 最高优先级安全仲裁：运行态下触发急停或遥控断联 -> 先进入纯阻尼粘滞缓降态，防高位直接断电自由落体砸击 */
-        if (safe_stop
-            && dm_lift_state != DM_STATE_DISABLED
-            && dm_lift_state != DM_STATE_DAMPING_STOP)
+        /* 最高优先级安全仲裁：急停或遥控断联立即直接进入失能态（无缓降延时） */
+        if (safe_stop && dm_lift_state != DM_STATE_DISABLED)
         {
-            dm_lift_state = DM_STATE_DAMPING_STOP;
-            damp_timer_ms = 0u;
+            dm4310_disable(&hcan2, &dm_motor_4310);
+            dm4310_disable(&hcan2, &dm_motor_4340);
+            dm_lift_state = DM_STATE_DISABLED;
         }
 
         /* 低通滤波下关节反馈角速度，消除 12-bit 速度量化噪声直接注入上关节前馈 */
@@ -347,32 +370,11 @@ void DM_Motor_Task(void const * argument)
         switch (dm_lift_state)
         {
             case DM_STATE_DAMPING_STOP:
-            {
-                ch4_state = DM_CH4_IDLE;
-                ch4_hold_ms = 0u;
-                dm_pitch_offset = 0.0f;
-                imu_pitch_corr = 0.0f;
-                lift_pos_set  = dm_motor_4340.para.pos;
-                upper_pos_set = dm_motor_4310.para.pos;
-
-                uint8_t any_online = (dm4310_is_online(&dm_motor_4340, DM_OFFLINE_TIMEOUT_MS)
-                                      || dm4310_is_online(&dm_motor_4310, DM_OFFLINE_TIMEOUT_MS));
-
-                if (!safe_stop || !any_online || damp_timer_ms >= DM_SAFE_DAMP_MS)
-                {
-                    dm4310_disable(&hcan2, &dm_motor_4310);
-                    dm4310_disable(&hcan2, &dm_motor_4340);
-                    dm_lift_state = DM_STATE_DISABLED;
-                }
-                else
-                {
-                    /* 纯被动粘滞阻尼制动 (KP=0, vel=0, torq=0, KD>0)：仅产生反向阻尼力矩抵抗快速坠落，绝不主动驱动 */
-                    mit_ctrl_motor(&hcan2, &dm_motor_4340, dm_motor_4340.para.pos, 0.0f, 0.0f, DM_4340_SAFE_DAMP_KD, 0.0f);
-                    mit_ctrl_motor(&hcan2, &dm_motor_4310, dm_motor_4310.para.pos, 0.0f, 0.0f, DM_4310_SAFE_DAMP_KD, 0.0f);
-                    damp_timer_ms += DM_CTRL_PERIOD_MS;
-                }
+                /* 已取消急停缓降，直接回退至失能态 */
+                dm4310_disable(&hcan2, &dm_motor_4310);
+                dm4310_disable(&hcan2, &dm_motor_4340);
+                dm_lift_state = DM_STATE_DISABLED;
                 break;
-            }
 
             case DM_STATE_DISABLED:
             {
@@ -381,6 +383,8 @@ void DM_Motor_Task(void const * argument)
                 dm_pitch_offset = 0.0f;
                 imu_pitch_corr = 0.0f;
                 recover_div = 0u;
+                up_arrived = 0u;
+                down_arrived = 0u;
 
                 uint8_t both_online = (dm4310_is_online(&dm_motor_4340, DM_OFFLINE_TIMEOUT_MS)
                                        && dm4310_is_online(&dm_motor_4310, DM_OFFLINE_TIMEOUT_MS));
@@ -425,8 +429,8 @@ void DM_Motor_Task(void const * argument)
                     break;
                 }
 
-                /* 阶段 1：下关节 4340 保持不动，先把上关节 4310 缓慢同步到 -pos_4340（水平） */
-                fp32 upper_target = dm_clamp(-dm_motor_4340.para.pos, DM_4310_POS_MIN, DM_4310_POS_MAX);
+                /* 阶段 1：下关节 4340 保持不动，先把上关节 4310 缓慢同步到 -pos_4340 + 水平零点偏置 */
+                fp32 upper_target = dm_clamp(-dm_motor_4340.para.pos + DM_4310_LEVEL_OFFSET, DM_4310_POS_MIN, DM_4310_POS_MAX);
                 fp32 step = DM_SYNC_VEL * DM_CTRL_DT;
                 fp32 upper_vel_cmd = 0.0f;
 
@@ -462,8 +466,10 @@ void DM_Motor_Task(void const * argument)
                     && (align_err < DM_SYNC_ALIGN_ERR
                         || (sync_timer_ms >= DM_SYNC_TIMEOUT_MS && align_err < DM_SYNC_MAX_ALLOW_ERR)))
                 {
-                    /* 对齐完成，默认进入抬升位置（云台在上，-PI/2） */
+                    /* 对齐完成，默认进入抬升位置（云台在上） */
                     lift_pos_set = dm_clamp(dm_motor_4340.para.pos, DM_4340_POS_MIN, DM_4340_POS_MAX);
+                    up_init_ramp = 1u;
+                    up_arrived = 0u;
                     dm_lift_state = DM_STATE_UP;
                 }
                 break;
@@ -476,26 +482,48 @@ void DM_Motor_Task(void const * argument)
                     break;
                 }
 
-                /* 折叠/下降过程：先低头再折叠、全程保持朝下偏置、到底回 0° 水平锁定 */
+                /* 折叠/下降过程：先低头再折叠、接近底部 (-0.35 rad) 时提前同步回正、到底后锁存不再反复低头顶限位 */
                 fp32 pitch_vel = 0.0f;
-                if (dm_pitch_offset < 0.0f)
+                if (!down_arrived
+                    && dm_motor_4340.para.pos >= DM_DOWN_ARRIVE_POS
+                    && fabsf(lift_pos_set - DM_LIFT_POS_DOWN) <= DM_POS_SET_ARRIVE_ERR)
                 {
-                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
-                    dm_sync_move_to(lift_pos_set, &lift_pos_set, pitch_vel, 0u);
+                    down_arrived = 1u;
                 }
-                else if (dm_motor_4340.para.pos < DM_DOWN_ARRIVE_POS || fabsf(lift_pos_set - DM_LIFT_POS_DOWN) > DM_POS_SET_ARRIVE_ERR)
+
+                if (down_arrived)
+                {
+                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, DM_PITCH_DEFAULT_DOWN, DM_PITCH_RESET_VEL);
+                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u, 0u);
+                }
+                else if (dm_pitch_offset < 0.0f && lift_pos_set < DM_DOWN_LEVEL_EARLY_POS)
                 {
                     pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
-                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u);
+                    dm_sync_move_to(lift_pos_set, &lift_pos_set, pitch_vel, 0u, 0u);
+                }
+                else if (lift_pos_set < DM_DOWN_LEVEL_EARLY_POS)
+                {
+                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, DM_FOLD_PITCH_DOWN_RAD, DM_PITCH_RESET_VEL);
+                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u, 0u);
                 }
                 else
                 {
-                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, 0.0f, DM_PITCH_MAX_VEL);
-                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u);
+                    /* 4340 从 DM_DOWN_LEVEL_EARLY_POS (-0.90) 降到 0 的后半程（约 0.6s），
+                     * 4310 按 4340 进度线性缓慢回正，两轴严格同步、平滑同时到达水平 */
+                    fp32 span = DM_LIFT_POS_DOWN - DM_DOWN_LEVEL_EARLY_POS;
+                    fp32 progress = (span > 1e-3f) ? dm_clamp((lift_pos_set - DM_DOWN_LEVEL_EARLY_POS) / span, 0.0f, 1.0f) : 1.0f;
+                    fp32 target_pitch = DM_FOLD_PITCH_DOWN_RAD + progress * (DM_PITCH_DEFAULT_DOWN - DM_FOLD_PITCH_DOWN_RAD);
+                    fp32 prev_pitch = dm_pitch_offset;
+                    (void)dm_ramp_scalar_to(&dm_pitch_offset, target_pitch, DM_PITCH_RESET_VEL);
+                    pitch_vel = (dm_pitch_offset - prev_pitch) / DM_CTRL_DT;
+                    dm_sync_move_to(DM_LIFT_POS_DOWN, &lift_pos_set, pitch_vel, 0u, 0u);
                 }
 
                 if (dm_check_ch4_toggle(down_snap.ch4))
                 {
+                    down_arrived = 0u;
+                    up_init_ramp = 1u;
+                    up_arrived = 0u;
                     dm_lift_state = DM_STATE_UP;
                 }
                 break;
@@ -508,36 +536,66 @@ void DM_Motor_Task(void const * argument)
                     break;
                 }
 
-                /* 抬升位置：到达最高处 (-PI/2) 后才解锁 Pitch（底盘转发右拨杆上档且视觉有目标时由视觉接管，否则右摇杆手动控制） */
+                /* 抬升位置：到达最高处后锁存 up_arrived，防止 4310 抬头反作用力使 4340 轻微弹性让位 (>0.08rad) 误触发低头重置 */
                 fp32 pitch_vel = 0.0f;
-                uint8_t at_top = (fabsf(dm_motor_4340.para.pos - DM_LIFT_POS_UP) <= DM_UP_ARRIVE_ERR
-                                  && fabsf(lift_pos_set - DM_LIFT_POS_UP) < DM_POS_SET_ARRIVE_ERR) ? 1u : 0u;
+                fp32 up_goal_clamped = dm_clamp(DM_LIFT_POS_UP, DM_4340_POS_MIN, DM_4340_POS_MAX);
+                fp32 default_up = dm_clamp(DM_PITCH_DEFAULT_UP, DM_PITCH_UP_LIMIT_RAD, DM_PITCH_DOWN_LIMIT_RAD);
+                fp32 up_err = fabsf(dm_motor_4340.para.pos - up_goal_clamped);
+                if (!up_arrived)
+                {
+                    if (up_err <= DM_UP_ARRIVE_ERR
+                        && fabsf(lift_pos_set - up_goal_clamped) < DM_POS_SET_ARRIVE_ERR)
+                    {
+                        up_arrived = 1u;
+                    }
+                }
+                else if (up_err > 0.35f)
+                {
+                    /* 仅在 4340 异常大幅坠落 (>20°) 时才解除锁存 */
+                    up_arrived = 0u;
+                }
+                uint8_t at_top = up_arrived;
+                uint8_t aimbot_pitch_on = 0u;
                 if (at_top)
                 {
                     vision_cmd_t vc_snap;
                     get_vision_cmd_snapshot(&vc_snap);
-                    uint8_t aimbot_pitch_on = (down_snap.s0 == RC_SW_UP
-                                               && !vision_is_lost()
-                                               && vc_snap.control != 0u) ? 1u : 0u;
+                    aimbot_pitch_on = (down_snap.s0 == RC_SW_UP
+                                       && !vision_is_lost()
+                                       && vc_snap.control != 0u) ? 1u : 0u;
                     if (aimbot_pitch_on)
                     {
+                        /* 视觉 Pitch 一阶低通平滑跟踪，且不注入开关式速度前馈，彻底消除 ±3N·m 方波力矩抖动 */
+                        up_init_ramp = 0u;
                         fp32 target_pitch = dm_clamp(DM_VISION_PITCH_SIGN * vc_snap.pitch,
-                                                     -DM_PITCH_LIMIT_RAD, DM_PITCH_LIMIT_RAD);
-                        pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, target_pitch, DM_VISION_PITCH_MAX_VEL);
+                                                     DM_PITCH_UP_LIMIT_RAD, DM_PITCH_DOWN_LIMIT_RAD);
+                        fp32 lpf_alpha = DM_CTRL_DT / (DM_VISION_PITCH_LPF_TAU + DM_CTRL_DT);
+                        dm_pitch_offset += lpf_alpha * (target_pitch - dm_pitch_offset);
+                        pitch_vel = 0.0f;
                     }
-                    else
+                    else if (down_snap.ch1 > DM_PITCH_RC_DEADZONE || down_snap.ch1 < -DM_PITCH_RC_DEADZONE)
                     {
+                        up_init_ramp = 0u;
                         pitch_vel = dm_update_pitch_offset(down_snap.ch1);
+                    }
+                    else if (up_init_ramp)
+                    {
+                        pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, default_up, DM_PITCH_MAX_VEL);
+                        if (fabsf(dm_pitch_offset - default_up) < 0.005f)
+                        {
+                            up_init_ramp = 0u;
+                        }
                     }
                 }
                 else
                 {
-                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, 0.0f, DM_PITCH_MAX_VEL);
+                    pitch_vel = dm_ramp_scalar_to(&dm_pitch_offset, default_up, DM_PITCH_MAX_VEL);
                 }
 
-                dm_sync_move_to(DM_LIFT_POS_UP, &lift_pos_set, pitch_vel, at_top);
+                dm_sync_move_to(DM_LIFT_POS_UP, &lift_pos_set, pitch_vel, at_top, aimbot_pitch_on);
                 if (dm_check_ch4_toggle(down_snap.ch4))
                 {
+                    down_arrived = 0u;
                     dm_lift_state = DM_STATE_DOWN;
                 }
                 break;

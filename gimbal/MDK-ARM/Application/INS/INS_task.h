@@ -92,10 +92,12 @@
 /* BMI088 恒温闭环目标温度 (°C) */
 #define INS_TARGET_TEMP_C          40.0f
 
-/* 开机静止陀螺仪零漂自动校准参数 (1kHz -> 1500 = 1.5s 连续静止窗口) */
+/* 开机静止陀螺仪零漂自动校准参数 (1kHz -> 先等 200ms 避开启动提示音震动，再采 1.5s 连续静止窗口) */
+#define INS_CALI_START_DELAY_TICKS 200u      // 开机提示音 (80ms) 后静置等待 120ms 再开始采集零漂 (ms)
 #define INS_GYRO_CALI_SAMPLES      1500u
-#define INS_CALI_GYRO_ABS_MAX      0.25f     // 原始角速度绝对值上限 (rad/s)，超限判运动中
-#define INS_CALI_MOTION_DELTA_RADS 0.06f     // 窗口内角速度波动门限 (rad/s)，晃动即重采
+#define INS_CALI_GYRO_ABS_MAX      0.06f     // 原始角速度绝对值上限 (rad/s，约 3.4°/s)，防止缓慢下坠低头被误判为静止
+#define INS_CALI_MOTION_DELTA_RADS 0.03f     // 窗口内角速度波动门限 (rad/s)，晃动即重采
+#define INS_CALI_ACCEL_DELTA_MAX   0.18f     // 窗口内重力加速度分量变化门限 (m/s²)，拦截极慢低头/倾倒
 #define INS_CALI_MAX_WAIT_TICKS    6000u     // 最长等待兜底时间 (ms)，防止持续震动永久卡死
 
 /* 抗线性加速度/向心加速度门控阈值（超限时屏蔽加速度计修正，防止急启停与偏心小陀螺拉歪重力向量） */

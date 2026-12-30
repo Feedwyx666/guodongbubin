@@ -199,10 +199,19 @@ void USART3_IRQHandler(void)
 
             if(this_time_rx_len == RC_FRAME_LENGTH)
             {
+                RC_ctrl_t rc_bak[2];
+                rc_bak[0] = rc_ctrl[0];
+                rc_bak[1] = rc_ctrl[1];
                 sbus_to_rc(sbus_rx_buf[0], rc_ctrl);
                 if (!RC_data_is_error())
                 {
                     rc_mark_alive();
+                }
+                else
+                {
+                    /* 单帧误码回滚，避免写脏 rc_ctrl 导致云台误触发 14ms 假急停低头 */
+                    rc_ctrl[0] = rc_bak[0];
+                    rc_ctrl[1] = rc_bak[1];
                 }
             }
         }
@@ -217,10 +226,19 @@ void USART3_IRQHandler(void)
 
             if(this_time_rx_len == RC_FRAME_LENGTH)
             {
+                RC_ctrl_t rc_bak[2];
+                rc_bak[0] = rc_ctrl[0];
+                rc_bak[1] = rc_ctrl[1];
                 sbus_to_rc(sbus_rx_buf[1], rc_ctrl);
                 if (!RC_data_is_error())
                 {
                     rc_mark_alive();
+                }
+                else
+                {
+                    /* 单帧误码回滚，避免写脏 rc_ctrl 导致云台误触发 14ms 假急停低头 */
+                    rc_ctrl[0] = rc_bak[0];
+                    rc_ctrl[1] = rc_bak[1];
                 }
             }
         }

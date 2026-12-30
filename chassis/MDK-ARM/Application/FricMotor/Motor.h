@@ -41,10 +41,6 @@
 #define CHASSIS_FOLLOW_DEADZONE     0.02f     // 对齐无缝死区 (rad，约 ±1.1°)
 #define CHASSIS_FOLLOW_DIR          (1.0f)    // 跟随方向（若反向跑飞改为 -1.0f）
 
-#define CH5_NOTHOLD 0
-#define CH5_HOLDING 1
-#define CH5_SIGNALTOSHOOT 2
-
 typedef enum
 {
 	CHASSIS_NO_MOVE = 0,		// 断电，右拨杆向下

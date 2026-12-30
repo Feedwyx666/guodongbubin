@@ -10,6 +10,7 @@
 #include "Motor.h"
 #include "CAN_receive.h"
 #include "pid.h"
+#include "INS_task.h"
 
 uint8_t us_LoadNumber = 0;
 uint8_t us_CH3cnt = 0, us_ButtonCnt = 0;
@@ -68,11 +69,34 @@ const Note_t VexStart[] = {
     {REST,400},
 };
 
-/* 非阻塞开机提示音状态机：避免原阻塞 3.5s 期间拨弹电机失去 0 电流持续守护 */
-static uint16_t s_music_idx = 0;
-static uint16_t s_music_rem_ms = 0;
-static uint8_t  s_music_gap = 0;
-static uint8_t  s_music_playing = 0;
+/* 非阻塞蜂鸣器状态/故障提示音引擎（底盘板低音 600Hz “嘟”，与云台板高音 1300Hz “滴”明显区分）：
+ * - 开机开始校准：1 短音 (80ms)
+ * - IMU 校准完成：2 短音 (80+80ms)
+ * - 硬件故障（每 2s 循环播报最高优先级，无卡弹提示）：
+ *     P1 双板CAN断联(0x301/0x302) -> 3 短音
+ *     P2 Yaw 6020 掉线(0x205)     -> 2 短音
+ *     P3 底盘 3508 任一掉线       -> 4 短音
+ *     P4 拨弹 3508 掉线(0x206)    -> 1 长 + 2 短
+ *     P5 遥控器未开/失联(可选)    -> 每 4s 1 轻长音 (350ms) */
+#define CHASSIS_BEEP_FREQ_HZ    600u
+#define CHASSIS_BEEP_ON_MS      80u
+#define CHASSIS_BEEP_LONG_MS    300u
+#define CHASSIS_BEEP_GAP_MS     80u
+#define CHASSIS_FAULT_PERIOD_MS 2000u
+#define CHASSIS_RC_PERIOD_MS    4000u
+
+typedef struct
+{
+    uint16_t freq;
+    uint16_t dur_ms;
+} buzzer_step_t;
+
+static buzzer_step_t s_beep_seq[8];
+static uint8_t  s_beep_len = 0u;
+static uint8_t  s_beep_idx = 0u;
+static uint16_t s_beep_rem_ms = 0u;
+static uint8_t  s_imu_beep_done = 0u;
+static uint16_t s_fault_timer_ms = 0u;
 
 static void buzzer_set_freq(uint16_t freq)
 {
@@ -85,8 +109,48 @@ static void buzzer_set_freq(uint16_t freq)
         uint32_t arr = 1000000UL / (uint32_t)freq - 1UL;
         __HAL_TIM_SET_COUNTER(&htim4, 0u);
         __HAL_TIM_SET_AUTORELOAD(&htim4, arr);
-        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 2UL);
+        __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_3, arr / 10UL); /* 10% 轻声占空比，清晰不刺耳 */
     }
+}
+
+static void Buzzer_Play_Seq(const buzzer_step_t *seq, uint8_t len)
+{
+    if (len == 0u || len > 8u)
+    {
+        s_beep_len = 0u;
+        s_beep_idx = 0u;
+        s_beep_rem_ms = 0u;
+        buzzer_set_freq(REST);
+        return;
+    }
+    for (uint8_t i = 0u; i < len; i++)
+    {
+        s_beep_seq[i] = seq[i];
+    }
+    s_beep_len = len;
+    s_beep_idx = 0u;
+    s_beep_rem_ms = s_beep_seq[0].dur_ms;
+    buzzer_set_freq(s_beep_seq[0].freq);
+}
+
+static void Buzzer_Play_Short_Beeps(uint8_t count)
+{
+    buzzer_step_t seq[8];
+    uint8_t n = 0u;
+    if (count > 4u) count = 4u;
+    for (uint8_t i = 0u; i < count; i++)
+    {
+        seq[n].freq = CHASSIS_BEEP_FREQ_HZ;
+        seq[n].dur_ms = CHASSIS_BEEP_ON_MS;
+        n++;
+        if (i + 1u < count)
+        {
+            seq[n].freq = REST;
+            seq[n].dur_ms = CHASSIS_BEEP_GAP_MS;
+            n++;
+        }
+    }
+    Buzzer_Play_Seq(seq, n);
 }
 
 void Buzzer_Music_Init(void)
@@ -94,45 +158,133 @@ void Buzzer_Music_Init(void)
     __HAL_TIM_SET_PRESCALER(&htim4, 83u);
     HAL_TIM_GenerateEvent(&htim4, TIM_EVENTSOURCE_UPDATE);
     HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_3);
-    s_music_idx = 0u;
-    s_music_gap = 0u;
-    s_music_playing = 1u;
-    s_music_rem_ms = VexStart[0].dur;
-    buzzer_set_freq(VexStart[0].freq);
+    s_imu_beep_done = 0u;
+    s_fault_timer_ms = 0u;
+    Buzzer_Play_Short_Beeps(1u); /* 开机提示：响 1 下低音“嘟”表示即将开始底盘 IMU 校准 */
 }
 
 static void Buzzer_Music_Tick_1ms(void)
 {
-    if (!s_music_playing)
+    /* 1. 推进当前音序 */
+    if (s_beep_len > 0u)
     {
-        return;
-    }
-    if (s_music_rem_ms > 1u)
-    {
-        s_music_rem_ms--;
-        return;
-    }
-    if (!s_music_gap)
-    {
-        s_music_gap = 1u;
-        s_music_rem_ms = 20u;
-        buzzer_set_freq(REST);
-    }
-    else
-    {
-        s_music_gap = 0u;
-        s_music_idx++;
-        if (s_music_idx >= (uint16_t)(sizeof(VexStart) / sizeof(VexStart[0])))
+        if (s_beep_rem_ms > 1u)
         {
-            s_music_playing = 0u;
-            buzzer_set_freq(REST);
+            s_beep_rem_ms--;
         }
         else
         {
-            s_music_rem_ms = VexStart[s_music_idx].dur;
-            buzzer_set_freq(VexStart[s_music_idx].freq);
+            s_beep_idx++;
+            if (s_beep_idx >= s_beep_len)
+            {
+                s_beep_len = 0u;
+                s_beep_idx = 0u;
+                s_beep_rem_ms = 0u;
+                buzzer_set_freq(REST);
+            }
+            else
+            {
+                s_beep_rem_ms = s_beep_seq[s_beep_idx].dur_ms;
+                buzzer_set_freq(s_beep_seq[s_beep_idx].freq);
+            }
         }
     }
+
+    /* 2. IMU 校准完成提示：低音“嘟-嘟”两声 */
+    if (!s_imu_beep_done)
+    {
+        if (get_INS_cali_done())
+        {
+            s_imu_beep_done = 1u;
+            s_fault_timer_ms = 1200u; /* 留 800ms 间隔再启动故障巡检 */
+            Buzzer_Play_Short_Beeps(2u);
+        }
+        return;
+    }
+
+#if BUZZER_FAULT_ALERT_ENABLE
+    /* 3. 按优先级检测底盘硬件故障 */
+    uint8_t fault_code = 0u; /* 1:双板CAN(3短) 2:Yaw6020(2短) 3:麦轮3508(4短) 4:拨弹(1长2短) 5:遥控失联(每4s1长) */
+    uint8_t wheel_offline = 0u;
+    for (uint8_t i = 0u; i < 4u; i++)
+    {
+        if (!motor_is_online(get_chassis_motor_measure_point(i), MOTOR_OFFLINE_TIMEOUT_MS))
+        {
+            wheel_offline = 1u;
+            break;
+        }
+    }
+
+    if (board_rc_is_lost() || board_imu_is_lost())
+    {
+        fault_code = 1u;
+    }
+    else if (!motor_is_online(get_gimbal_motor_measure_point(0), MOTOR_OFFLINE_TIMEOUT_MS))
+    {
+        fault_code = 2u;
+    }
+    else if (wheel_offline)
+    {
+        fault_code = 3u;
+    }
+    else if (!motor_is_online(pm_TriggerMotor, MOTOR_OFFLINE_TIMEOUT_MS))
+    {
+        fault_code = 4u;
+    }
+#if BUZZER_RC_LOST_ALERT_ENABLE
+    else if (rc_is_lost())
+    {
+        fault_code = 5u;
+    }
+#endif
+
+    if (fault_code == 0u)
+    {
+        s_fault_timer_ms = CHASSIS_FAULT_PERIOD_MS;
+    }
+    else if (s_beep_len == 0u)
+    {
+        uint16_t period_ms = (fault_code == 5u) ? CHASSIS_RC_PERIOD_MS : CHASSIS_FAULT_PERIOD_MS;
+        if (s_fault_timer_ms >= period_ms)
+        {
+            s_fault_timer_ms = 0u;
+            if (fault_code == 1u)
+            {
+                Buzzer_Play_Short_Beeps(3u);
+            }
+            else if (fault_code == 2u)
+            {
+                Buzzer_Play_Short_Beeps(2u);
+            }
+            else if (fault_code == 3u)
+            {
+                Buzzer_Play_Short_Beeps(4u);
+            }
+            else if (fault_code == 4u)
+            {
+                static const buzzer_step_t trig_seq[5] = {
+                    {CHASSIS_BEEP_FREQ_HZ, CHASSIS_BEEP_LONG_MS},
+                    {REST,                 CHASSIS_BEEP_GAP_MS},
+                    {CHASSIS_BEEP_FREQ_HZ, CHASSIS_BEEP_ON_MS},
+                    {REST,                 CHASSIS_BEEP_GAP_MS},
+                    {CHASSIS_BEEP_FREQ_HZ, CHASSIS_BEEP_ON_MS}
+                };
+                Buzzer_Play_Seq(trig_seq, 5u);
+            }
+            else if (fault_code == 5u)
+            {
+                static const buzzer_step_t rc_seq[1] = {
+                    {CHASSIS_BEEP_FREQ_HZ, 350u}
+                };
+                Buzzer_Play_Seq(rc_seq, 1u);
+            }
+        }
+        else
+        {
+            s_fault_timer_ms++;
+        }
+    }
+#endif
 }
 
 static void trigger_reset_state(void)
@@ -189,13 +341,14 @@ void Shoot_Task(void const * argument)
         Buzzer_Music_Tick_1ms();
         get_gimbal_board_rx_snapshot(&up_snap);
 
-        /* 最高优先级：底盘本地遥控失联/急停 或 云台0x302通信断联 -> 立即断拨弹电流 */
+        /* 最高优先级：底盘本地遥控失联/急停、云台0x302通信断联 或 底盘IMU校准未完成 -> 立即断拨弹电流 */
         if (rc == NULL
             || rc_is_lost()
             || RC_data_is_error()
             || rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_DOWN
             || board_rc_is_lost()
-            || up_snap.safe_stop)
+            || up_snap.safe_stop
+            || !get_INS_cali_done())
         {
             shoot_force_stop();
         }
