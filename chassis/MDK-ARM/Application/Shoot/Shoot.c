@@ -324,6 +324,26 @@ static void shoot_force_stop(void)
     CAN_cmd_trigger(0);
 }
 
+/* 0 速主动电制动：非急停下松手或视觉 shoot=0 时立刻纯比例反推刹停（不反转不回弹），转速低于死区后断流防发热 */
+static void trigger_active_brake(void)
+{
+    int16_t brake_cur = 0;
+    if (pm_TriggerMotor != NULL && motor_is_online(pm_TriggerMotor, MOTOR_OFFLINE_TIMEOUT_MS))
+    {
+        int16_t spd = pm_TriggerMotor->speed_rpm;
+        int16_t abs_spd = (spd >= 0) ? spd : -spd;
+        if (abs_spd > TRIGGER_BRAKE_STOP_RPM)
+        {
+            fp32 out = -TRIGGER_BRAKE_KP * (fp32)spd;
+            if (out >  TRIGGER_PID_MAX_OUT) out =  TRIGGER_PID_MAX_OUT;
+            if (out < -TRIGGER_PID_MAX_OUT) out = -TRIGGER_PID_MAX_OUT;
+            brake_cur = (int16_t)out;
+        }
+    }
+    s_TriggerGiveCurrent = brake_cur;
+    CAN_cmd_trigger(brake_cur);
+}
+
 void Shoot_Task(void const * argument)
 {
     (void)argument;
@@ -354,10 +374,10 @@ void Shoot_Task(void const * argument)
         }
         else if (!up_snap.fric_ready)
         {
-            /* 云台摩擦轮未启动满 0.5s 或已松手关闭 -> 立即停拨弹并复位堵转状态 */
+            /* 云台摩擦轮未启动满 0.5s 或已松手关闭 -> 立即主动电制动刹停并复位堵转状态 */
             b_FricStatus = false;
             trigger_reset_state();
-            CAN_cmd_trigger(0);
+            trigger_active_brake();
         }
 #if AIMBOT_AUTO_FIRE_ENABLE
         else if (rc->rc.s[GLOBAL_STOP_CHANNEL] == RC_SW_UP)
@@ -368,7 +388,7 @@ void Shoot_Task(void const * argument)
             {
                 b_FricStatus = true;
                 trigger_reset_state();
-                CAN_cmd_trigger(0);
+                trigger_active_brake();
                 osDelayUntil(&prev_wake_tick, SHOOT_TASK_PERIOD_MS);
                 continue;
             }

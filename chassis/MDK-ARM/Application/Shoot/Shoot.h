@@ -11,11 +11,13 @@
 #define TRIGGER_TARGET_RPM      1500.0f     // 拨弹电机目标转速 (rpm)，按实际射频与减速比调整
 #define TRIGGER_DIR             (-1.0f)     // 拨弹旋转方向（反向可改为 1.0f）
 
-#define TRIGGER_PID_KP          8.0f
+#define TRIGGER_PID_KP          10.0f       // 提高起步与响应刚度，视觉 shoot=1 瞬间满力矩起速
 #define TRIGGER_PID_KI          0.3f
 #define TRIGGER_PID_KD          0.0f
 #define TRIGGER_PID_MAX_OUT     16000.0f    // M3508 电流限幅
 #define TRIGGER_PID_MAX_IOUT    2500.0f
+#define TRIGGER_BRAKE_KP        8.0f       // 视觉 shoot=0 或松手时的 0 速主动电制动比例增益
+#define TRIGGER_BRAKE_STOP_RPM  20          // 主动刹车转速低于此阈值 (rpm) 即切 0 电流防静止发热
 
 /* 拨弹电机堵转保护参数（检测卡弹 -> 自动反转退弹 -> 连续堵转停机保护） */
 #define TRIGGER_STALL_RPM_THRES 150         // 堵转转速判定阈值 (|speed_rpm| < 150)

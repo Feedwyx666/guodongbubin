@@ -50,7 +50,7 @@
 #define DOWN_FLAG_S0_SHIFT      1u         // 2bit: 右拨杆 s[0] (上=自瞄, 中=手动, 下=急停)
 #define DOWN_FLAG_S1_SHIFT      3u         // 2bit: 左拨杆 s[1] (上=无头+小陀螺, 中=无头, 下=底盘跟随)
 
-#define BOARD_DOWN_RC_TIMEOUT_MS 100u      // 超过 100ms 未收到有效底盘 0x303 判双板遥控断联
+#define BOARD_DOWN_RC_TIMEOUT_MS 200u      // 超过 200ms 未收到有效底盘 0x303 判双板遥控断联
 #define MOTOR_OFFLINE_TIMEOUT_MS 100u      // CAN 电机反馈超时判离线阈值 (ms)
 
 /* 云台板接收底盘转发的遥控状态结构体 (0x303) */
